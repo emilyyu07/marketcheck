@@ -23,13 +23,13 @@ Accepts `.csv`, `.parquet`, and `.pq`. Requires Python 3.11+.
 
 Six columns are required, in any order:
 
-| Column | Type |
-|---|---|
-| `timestamp` | datetime |
-| `open`, `high`, `low`, `close` | float |
-| `volume` | integer |
+| Column                         | Type     |
+| ------------------------------ | -------- |
+| `timestamp`                    | datetime |
+| `open`, `high`, `low`, `close` | float    |
+| `volume`                       | integer  |
 
-- **Column names are normalised** — `Timestamp`, ` OPEN ` and `Volume` all work.
+- **Column names are normalised** — `Timestamp`, `OPEN` and `Volume` all work.
 - **Extra columns are ignored.**
 - **Missing columns are reported, not fatal.** `missing_columns` fails and the rules needing those
   columns skip; you still get a full report.
@@ -70,13 +70,13 @@ thresholds used, so any finding can be audited.
 
 ## Options
 
-| Option | Description |
-|---|---|
-| `--format`, `-f` | `text` (default) or `json` |
-| `--strict` | Treat warnings as failures (affects exit code only) |
-| `--output`, `-o` | Write the report to a file instead of stdout |
-| `--config`, `-c` | Path to a TOML config file |
-| `--color` | `auto` (default), `always`, or `never` |
+| Option           | Description                                         |
+| ---------------- | --------------------------------------------------- |
+| `--format`, `-f` | `text` (default) or `json`                          |
+| `--strict`       | Treat warnings as failures (affects exit code only) |
+| `--output`, `-o` | Write the report to a file instead of stdout        |
+| `--config`, `-c` | Path to a TOML config file                          |
+| `--color`        | `auto` (default), `always`, or `never`              |
 
 ### Colour
 
@@ -93,22 +93,22 @@ Colour is purely additive: stripping the escape codes reproduces the plain repor
 Validation failure and tool failure are distinct, so CI can tell "the data is bad" from "the tool
 could not run".
 
-| Code | Meaning |
-|---|---|
-| `0` | No failures. Warnings alone pass unless `--strict`. |
-| `1` | Validation failed — a rule reported `fail`, or a warning under `--strict`. |
-| `2` | Tool error — file missing, unsupported extension, unreadable content, or bad config. |
+| Code | Meaning                                                                              |
+| ---- | ------------------------------------------------------------------------------------ |
+| `0`  | No failures. Warnings alone pass unless `--strict`.                                  |
+| `1`  | Validation failed — a rule reported `fail`, or a warning under `--strict`.           |
+| `2`  | Tool error — file missing, unsupported extension, unreadable content, or bad config. |
 
 Warnings do not fail by default because many findings need human judgement: a genuine trading halt
 looks like a data gap, and a real biotech collapse looks like a bad tick.
 
 ## Four outcomes, not two
 
-| Status | Meaning |
-|---|---|
-| `pass` | The rule inspected the data and found nothing wrong. |
-| `warn` | A finding that needs human judgement. |
-| `fail` | A finding that makes the data unusable as-is. |
+| Status | Meaning                                                            |
+| ------ | ------------------------------------------------------------------ |
+| `pass` | The rule inspected the data and found nothing wrong.               |
+| `warn` | A finding that needs human judgement.                              |
+| `fail` | A finding that makes the data unusable as-is.                      |
 | `skip` | The rule could **not** evaluate the data, so nothing was verified. |
 
 A rule skips when a prerequisite is missing — no `volume` column for `volume_anomaly`, no
@@ -136,37 +136,37 @@ noteworthy but benign.
 
 **Structural** — is the file shaped like OHLCV data?
 
-| Rule | Severity |
-|---|---|
-| `structural.missing_columns` | critical |
-| `structural.invalid_dtypes` | critical |
+| Rule                              | Severity |
+| --------------------------------- | -------- |
+| `structural.missing_columns`      | critical |
+| `structural.invalid_dtypes`       | critical |
 | `structural.duplicate_timestamps` | critical |
-| `structural.null_values` | warning |
-| `structural.unsorted_timestamps` | warning |
+| `structural.null_values`          | warning  |
+| `structural.unsorted_timestamps`  | warning  |
 
 **Temporal** — is the time axis complete and coherent?
 
-| Rule | Severity |
-|---|---|
+| Rule                              | Severity |
+| --------------------------------- | -------- |
 | `temporal.timezone_inconsistency` | critical |
-| `temporal.missing_sessions` | warning |
-| `temporal.gaps_within_session` | warning |
-| `temporal.outside_trading_hours` | info |
+| `temporal.missing_sessions`       | warning  |
+| `temporal.gaps_within_session`    | warning  |
+| `temporal.outside_trading_hours`  | info     |
 
 **Numerical** — are the numbers internally consistent and plausible?
 
-| Rule | Severity |
-|---|---|
-| `numerical.ohlc_range_violation` | critical |
-| `numerical.impossible_values` | critical |
-| `numerical.volume_anomaly` | warning |
-| `numerical.suspicious_price_jump` | warning |
+| Rule                              | Severity |
+| --------------------------------- | -------- |
+| `numerical.ohlc_range_violation`  | critical |
+| `numerical.impossible_values`     | critical |
+| `numerical.volume_anomaly`        | warning  |
+| `numerical.suspicious_price_jump` | warning  |
 
 **Financial** — does the data reflect market reality?
 
-| Rule | Severity |
-|---|---|
-| `financial.corporate_action_discontinuity` | info |
+| Rule                                       | Severity |
+| ------------------------------------------ | -------- |
+| `financial.corporate_action_discontinuity` | info     |
 
 ## Configuration
 
@@ -184,18 +184,18 @@ disabled_rules            = ["temporal.outside_trading_hours"]
 marketcheck AAPL_1min.csv --config marketcheck.toml
 ```
 
-| Setting | Default | Effect |
-|---|---|---|
-| `max_rows_in_details` | `50` | Cap on rows listed per finding |
-| `volume_anomaly_multiplier` | `10.0` | Multiple of the rolling median that flags a bar |
-| `volume_anomaly_window` | `20` | Rolling-median window, in bars |
-| `price_jump_intraday_threshold` | `0.20` | Fractional move flagged within a session |
-| `price_jump_overnight_threshold` | `0.50` | Fractional move flagged across a session boundary |
-| `split_ratio_tolerance` | `0.02` | Tolerance when matching a split ratio |
-| `gap_min_missing_bars` | `1` | Smallest gap reported |
-| `gap_frequency_dominance` | `0.5` | Share of intervals the modal bar spacing must exceed |
-| `enabled_categories` | all | Subset of `structural`, `temporal`, `numerical`, `financial` |
-| `disabled_rules` | none | Full rule IDs to skip (still reported, as skips) |
+| Setting                          | Default | Effect                                                       |
+| -------------------------------- | ------- | ------------------------------------------------------------ |
+| `max_rows_in_details`            | `50`    | Cap on rows listed per finding                               |
+| `volume_anomaly_multiplier`      | `10.0`  | Multiple of the rolling median that flags a bar              |
+| `volume_anomaly_window`          | `20`    | Rolling-median window, in bars                               |
+| `price_jump_intraday_threshold`  | `0.20`  | Fractional move flagged within a session                     |
+| `price_jump_overnight_threshold` | `0.50`  | Fractional move flagged across a session boundary            |
+| `split_ratio_tolerance`          | `0.02`  | Tolerance when matching a split ratio                        |
+| `gap_min_missing_bars`           | `1`     | Smallest gap reported                                        |
+| `gap_frequency_dominance`        | `0.5`   | Share of intervals the modal bar spacing must exceed         |
+| `enabled_categories`             | all     | Subset of `structural`, `temporal`, `numerical`, `financial` |
+| `disabled_rules`                 | none    | Full rule IDs to skip (still reported, as skips)             |
 
 `--format`, `--output`, and `--strict` are command-line only and rejected in config files: they
 describe how the tool was invoked, so a committed config cannot redirect someone else's output.
@@ -210,11 +210,11 @@ Knowing a tool's blind spots is part of trusting it.
   "consistent with a 2:1 split", never "a 2:1 split occurred".
 - **Edge truncation is invisible.** Neither `missing_sessions` nor `gaps_within_session` can tell
   that data begins a week late or that a session ended early — only that something is missing
-  *between* two things that are present.
+  _between_ two things that are present.
 - **Single-bar "wick" spikes go undetected.** A bar with `high=10000` and `close≈100` is
   geometrically valid and does not move close-to-close returns, so nothing catches it.
 - **Gaps must be the minority.** Bar frequency is the most common spacing, so data missing more than
-  half its bars will have the *gap* spacing mistaken for the real grid.
+  half its bars will have the _gap_ spacing mistaken for the real grid.
 - **No tick data.** Rules assume a fixed bar grid; irregular data is skipped, not flagged.
 - **Timezone checking needs 30-minute bars or finer.** The check requires 10+ distinct times of
   day, so it runs on 1min–30min data and skips on hourly and daily. With few distinct times a
