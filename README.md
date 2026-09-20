@@ -10,7 +10,7 @@ if it overstates what it checked.
 ## Quick start
 
 ```bash
-uv sync                                  # or: pip install -e ".[dev]"
+uv sync                                  # or: pip install -e .
 
 marketcheck AAPL_1min.csv                # text report
 marketcheck AAPL_1min.csv -f json        # machine-readable
@@ -227,8 +227,12 @@ Knowing a tool's blind spots is part of trusting it.
 ## Development
 
 ```bash
-uv sync
+uv sync             # or: pip install -e . --group dev  (needs pip 25.1+)
 pytest              # 461 passed
 ruff check .
 mypy src            # strict
 ```
+
+CI runs all three gates on Python 3.11, 3.12, 3.13, and 3.14. Dependencies are pinned in
+`uv.lock` and CI installs with `uv sync --locked`, so a green build is reproducible rather than
+dependent on whatever resolved that day.
