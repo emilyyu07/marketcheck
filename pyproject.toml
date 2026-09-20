@@ -12,11 +12,22 @@ license = "MIT"
 authors = [
     { name = "Emily Yu" },
 ]
+# Each floor is the lowest version the full suite actually passes on, established
+# by running it against that version -- not inferred. The previous floors were
+# optimistic guesses, and `polars>=0.20` was outright false: `schema.py` imports
+# `polars._typing`, which did not exist before 1.0 (it was `polars.type_aliases`),
+# so the package could not be imported at all on a resolution the range invited.
 dependencies = [
-    "polars>=0.20",
+    # 1.22 renamed the rolling aggregations' `min_periods` to `min_samples`, which
+    # `numerical.volume_anomaly` passes by keyword. 1.20 fails 37 tests.
+    "polars>=1.22",
+    # 2.0 passes unmodified; `extra="forbid"`, `model_copy` and `model_dump` are
+    # all v2-era API, so the original floor was the one honest guess here.
     "pydantic>=2",
-    "pandas-market-calendars>=4",
-    "typer>=0.9",
+    # 4.x fails at import (collection errors across 7 test modules); 5.0 passes.
+    "pandas-market-calendars>=5.0",
+    # 0.9 fails 28 tests, all in the CLI colour paths; 0.15 passes.
+    "typer>=0.15",
 ]
 
 [project.scripts]
