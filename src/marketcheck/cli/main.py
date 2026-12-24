@@ -52,9 +52,7 @@ def validate(
     ] = "auto",
 ) -> None:
     """Validate an OHLCV data file and produce a quality report."""
-    # Reject an unknown --color value rather than falling back to a default. A
-    # silently ignored flag would leave the user believing they had configured
-    # something they had not -- the same reasoning as rejecting unknown config keys.
+    # Reject an unknown --color value rather than falling back to a default (avoid silent ignore flags, misleading for users)
     if color not in _COLOR_CHOICES:
         typer.echo(
             f"Error: invalid --color value: {color!r} "
@@ -74,10 +72,7 @@ def validate(
         typer.echo(f"Error: unsupported file type: {suffix}", err=True)
         raise typer.Exit(code=EXIT_TOOL_ERROR)
 
-    # A file that cannot be read or normalised at all is a TOOL error, not a
-    # validation failure -- there is no data to render a report about. Note this
-    # is a backstop for genuinely malformed input: a file that merely *lacks*
-    # columns now loads fine and is reported by structural.missing_columns.
+    # A file that cannot be read or normalised at all is a TOOL error, not a validation failure (note as malformed input, not quality)
     try:
         if suffix == ".csv":
             df = load_csv(file)
@@ -114,13 +109,7 @@ def validate(
     # Aggregate
     summary = aggregate(results, dataset)
 
-    # Decide whether to colourise.
-    #
-    # `auto` colours only an interactive stdout: a report written to a file or
-    # piped into another tool is a durable artifact, and escape codes in it are
-    # noise. `always` is an explicit override that also applies to `--output`,
-    # because a user who asks for colour in a file has said what they want.
-    # NO_COLOR (https://no-color.org) suppresses `auto` but not `always`.
+    # Decide whether to colourise flag, then render
     if color == "never":
         use_color = False
     elif color == "always":
@@ -144,10 +133,8 @@ def validate(
         typer.echo(report, color=use_color or None)
 
     # Signal the outcome through the exit code so the tool is usable in CI.
-    # A WARN is not a failure by default -- warnings cover findings a human must
-    # judge (a real trading halt, a genuine 70% biotech drop), so failing the
-    # build on them would make the tool unusable on real data. `--strict` is for
-    # callers who want any finding at all to break the build.
+    # A WARN is not a failure by default -- warnings cover findings a human must judge
+    # Use `--strict` for any finding at all to break the build (treat warn as failure)
     if summary.overall_status == Status.FAIL:
         raise typer.Exit(code=EXIT_VALIDATION_FAILED)
     if strict and summary.overall_status == Status.WARN:
