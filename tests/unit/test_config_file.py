@@ -120,3 +120,9 @@ class TestLoadConfigErrors:
         value = "true" if key == "strict" else '"somewhere"'
         with pytest.raises(ConfigError, match="cannot be set in a config file"):
             load_config(_write(tmp_path, f"{key} = {value}\n"))
+
+    def test_unknown_category_is_rejected(self, tmp_path: Path) -> None:
+        """A misspelled category once matched no rules, so the run checked nothing
+        and still reported a pass."""
+        with pytest.raises(ConfigError, match="enabled_categories"):
+            load_config(_write(tmp_path, 'enabled_categories = ["structurl"]\n'))

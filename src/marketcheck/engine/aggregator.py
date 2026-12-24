@@ -45,8 +45,9 @@ def aggregate(
             "this data has actually been verified."
         )
     else:
-        # No rules at all (e.g. every rule filtered out by config).
-        overall = Status.PASS
+        # No rules at all, so nothing was verified: same reasoning as all-skipped.
+        overall = Status.WARN
+        overall_message = "No rules were run, so nothing about this data has been verified."
 
     # A dataset with no rows cannot earn a clean bill of health. Some rules still
     # reach real verdicts on an empty frame (the columns exist, so the schema is

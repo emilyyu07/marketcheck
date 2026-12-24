@@ -152,7 +152,9 @@ class TestAggregatorCounts:
         dataset = to_canonical(sample_ohlcv_df, source_path="test.csv")
         summary = aggregate([], dataset)
 
-        assert summary.overall_status == Status.PASS
+        # Nothing ran, so nothing was verified: a pass would be a false all-clear.
+        assert summary.overall_status == Status.WARN
+        assert "No rules were run" in summary.overall_message
         assert summary.total_rules_run == 0
 
     def test_skips_are_counted_separately(self, sample_ohlcv_df: pl.DataFrame) -> None:

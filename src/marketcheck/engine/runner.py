@@ -60,7 +60,7 @@ def run_validation(
         # A category filter, by contrast, is an explicit narrowing of scope: the
         # user asked for one category, so listing every other rule as skipped
         # would be noise rather than transparency. Those are omitted.
-        if config.enabled_categories and rule.category.value not in config.enabled_categories:
+        if config.enabled_categories and rule.category not in config.enabled_categories:
             logger.debug("Skipping rule outside enabled categories: %s", rule.rule_id)
             continue
 

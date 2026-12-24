@@ -77,6 +77,7 @@ def render_text(summary: DatasetSummary, *, color: bool = False) -> str:
         color=color,
         bold=True,
     )
+
     lines.append(f"{'=' * 72}")
     lines.append(f"  MarketCheck Report  {verdict}")
     lines.append(f"{'=' * 72}")

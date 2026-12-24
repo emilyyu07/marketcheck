@@ -6,6 +6,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from marketcheck.models.enums import Category
+
 
 class ValidationConfig(BaseModel):
     """Runtime configuration for a validation run.
@@ -30,8 +32,12 @@ class ValidationConfig(BaseModel):
     strict: bool = False
     """If True, treat WARNINGs as FAILs."""
 
-    enabled_categories: list[str] = []
-    """If non-empty, only run rules in these categories. Empty = run all."""
+    enabled_categories: list[Category] = []
+    """If non-empty, only run rules in these categories. Empty = run all.
+
+    Typed as `Category` so a misspelled name is rejected. As plain strings, a typo
+    matched no rules and the run reported a pass having checked nothing.
+    """
 
     disabled_rules: list[str] = []
     """Rule IDs to skip."""
