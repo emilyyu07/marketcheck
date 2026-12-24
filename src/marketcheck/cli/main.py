@@ -52,7 +52,8 @@ def validate(
     ] = "auto",
 ) -> None:
     """Validate an OHLCV data file and produce a quality report."""
-    # Reject an unknown --color value rather than falling back to a default (avoid silent ignore flags, misleading for users)
+    # Reject an unknown --color value rather than falling back to a default:
+    # a silently ignored flag would mislead the user.
     if color not in _COLOR_CHOICES:
         typer.echo(
             f"Error: invalid --color value: {color!r} "
@@ -72,7 +73,8 @@ def validate(
         typer.echo(f"Error: unsupported file type: {suffix}", err=True)
         raise typer.Exit(code=EXIT_TOOL_ERROR)
 
-    # A file that cannot be read or normalised at all is a TOOL error, not a validation failure (note as malformed input, not quality)
+    # A file that cannot be read or normalised at all is a TOOL error, not a
+    # validation failure: the input is malformed, rather than low quality.
     try:
         if suffix == ".csv":
             df = load_csv(file)
