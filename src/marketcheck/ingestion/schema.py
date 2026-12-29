@@ -172,7 +172,7 @@ def coerce_dtypes(df: pl.DataFrame) -> pl.DataFrame:
     for col_name, dtype in EXPECTED_DTYPES.items():
         if col_name not in df.columns:
             continue
-        if col_name == "timestamp" and isinstance(df.schema["timestamp"], pl.Datetime):
+        if col_name == "timestamp" and df.schema["timestamp"] == dtype:
             continue
         cast_exprs.append(pl.col(col_name).cast(dtype, strict=False))
 
