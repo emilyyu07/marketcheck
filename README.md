@@ -128,6 +128,11 @@ Temporal checks measure against NYSE session hours, so timestamps must mean **ET
 - **Naive** (`2024-01-02 09:30:00`) — assumed to already be ET. `timezone_inconsistency` checks that
   assumption rather than trusting it: if bars only line up with the session after a uniform shift,
   the file is flagged.
+- **Epoch numbers** (seconds, milliseconds, microseconds or nanoseconds) — read as UTC and converted
+  to ET. `20240102` is read as a date.
+- **Year-last dates** (`01/16/2024`) — the day/month order is worked out from the whole column. If
+  every date could be read either way, or the dates contradict each other, the file is rejected
+  (exit 2) rather than guessed at. ISO dates avoid this.
 
 ## What it checks
 
@@ -228,7 +233,7 @@ Knowing a tool's blind spots is part of trusting it.
 
 ```bash
 uv sync             # or: pip install -e . --group dev  (needs pip 25.1+)
-pytest              # 461 passed
+pytest              # 502 passed
 ruff check .
 mypy src            # strict
 ```
