@@ -133,6 +133,14 @@ class TestCliExitCodes:
 
         assert result.exit_code == EXIT_TOOL_ERROR
 
+    def test_ambiguous_dates_are_a_tool_error(self, tmp_path: Path) -> None:
+        """Guessing the day/month order would give a clean report on wrong dates."""
+        path = _write(tmp_path / "us.csv", "01/02/2024 09:30,100,101,99,100,1000\n")
+        result = runner.invoke(app, [str(path)])
+
+        assert result.exit_code == EXIT_TOOL_ERROR
+        assert "ISO dates" in result.output
+
 
 class TestCliStrict:
     """--strict must actually change behaviour; it was previously a silent no-op."""
