@@ -13,15 +13,13 @@ from marketcheck.validators.signatures import matches_split_ratio_expr
 OHLC_COLUMNS: tuple[str, ...] = ("open", "high", "low", "close")
 
 '''
-The five elementary ways a bar's OHLC geometry can be malformed, as
-(human-readable name, left column, comparison, right column). These are the
-expansion of three invariants: high >= low, high >= max(open, close), and
-low <= min(open, close). Kept expanded rather than collapsed into max()/min()
-so a report can name exactly which relationship broke -- "high < low" is a
-different pathology (often a swapped-column bug) than "close > high" (often a
-bad tick or an adjustment artifact).
+The five ways a bar's OHLC geometry can be malformed, as (name, left column,
+right column). Together they cover three invariants:
+  - high >= low
+  - high >= max(open, close)
+  - low <= min(open, close)
+Kept separate so a report can name exactly which relationship broke.
 '''
-
 _OHLC_CHECKS: tuple[tuple[str, str, str], ...] = (
     ("high < low", "high", "low"),
     ("high < open", "high", "open"),
@@ -139,7 +137,7 @@ Rule: Impossible Values
 Checks for values that are outright impossible for equity market data, as
 opposed to merely unusual:
   - any OHLC price <= 0    (a zero or negative price is not a real trade)
-  - any OHLC price is NaN  (definitionally not a number, let alone a price)
+  - any OHLC price is NaN  (not a number, let alone a price)
   - volume < 0             (a negative share count is meaningless)
 '''
 @register
@@ -181,10 +179,7 @@ class ImpossibleValues(ValidationRule):
         check_names = [name for name, _ in checks]
         reported_cols = present_prices + (["volume"] if has_volume else [])
 
-        # The no-trade pattern requires the full OHLC set AND volume, so a
-        # partial-column dataset can't be mislabelled as a no-trade bar. Rows
-        # with all-zero prices but POSITIVE volume are contradictory rather than
-        # a vendor convention, so volume == 0 is part of the pattern.
+        # Zero prices with positive volume are contradictory, not a no-trade bar.
         if len(present_prices) == len(OHLC_COLUMNS) and has_volume:
             no_trade_expr = pl.all_horizontal(
                 [pl.col(c) == 0 for c in present_prices] + [pl.col("volume") == 0]
@@ -262,10 +257,8 @@ class ImpossibleValues(ValidationRule):
 '''
 Rule: Volume Anomaly
 Flags bars whose volume is implausibly large relative to nearby bars, as a
-CANDIDATE FOR HUMAN REVIEW (not a definitive corrupt data verdict))
-
-**Core limitation, stated up front**: this rule cannot distinguish a data error
-from a genuine market event (thus false positives are acceptable and expected). 
+candidate for human review. It cannot distinguish a data error from a genuine
+market event, so some false positives are expected.
 
 Method: flag when `volume > k * rolling_median(volume, window)`, centered.
 '''
@@ -303,9 +296,7 @@ class VolumeAnomaly(ValidationRule):
         multiplier = context.config.volume_anomaly_multiplier
         window = context.config.volume_anomaly_window
 
-        # Centered rolling median baseline. min_samples=1 keeps edge bars
-        # auditable instead of null (no blind spots), at the cost of noisier
-        # baselines there.
+        # min_samples=1 covers edge bars too, with a noisier baseline.
         baseline = (
             pl.col("volume")
             .cast(pl.Float64)
@@ -350,9 +341,7 @@ class VolumeAnomaly(ValidationRule):
         ]
 
         first = violations[0]
-        # Worded as "review", not "corrupt": these are candidates, and a genuine
-        # market event is indistinguishable from an error at this layer.
-        # Violations stay in index order, consistent with every other rule.
+        # Say "review", not "corrupt": this may be a real market event.
         message = (
             f"{affected_rows} bar(s) have volume exceeding {multiplier:g}x the "
             f"{window}-bar rolling median and may warrant review "
@@ -380,16 +369,15 @@ class VolumeAnomaly(ValidationRule):
 '''
 Rule: Suspicious Price Jump
 Flags large close-to-close price moves that have no reasonable explanation, as a
-candidate for human review (not a definitive corrupt data verdict).
+candidate for human review.
 
-Key points:
-- cannot distynguish a data error from a genuine market event (thus 
-false positives are acceptable and expected)
-- only close-to-close moves are examined in v1 (known gap: a single-bar 
-"wick" spike is geometrically valid and does not move close-to-close returns, 
-so nothing currently detects it)
-- dividends and splits are excluded, but only at session boundaries (a 
-split takes effect at the start of a session, never mid-session)
+Key notes:
+- cannot distinguish a data error from a genuine market event, so some false
+  positives are expected
+- only close-to-close moves are examined, so a single-bar high/low spike is not
+  detected
+- split-shaped moves between sessions are excluded; they belong to
+  CorporateActionDiscontinuity
 '''
 @register
 class SuspiciousPriceJump(ValidationRule):
@@ -427,9 +415,7 @@ class SuspiciousPriceJump(ValidationRule):
         overnight_threshold = context.config.price_jump_overnight_threshold
         tolerance = context.config.split_ratio_tolerance
 
-        # Without timestamps we cannot identify session boundaries, so treat
-        # every transition as overnight (looser) rather than inventing intraday
-        # violations.
+        # Without timestamps, treat every move as overnight, the looser threshold.
         if "timestamp" in df.columns:
             date_col = pl.col("timestamp").dt.date()
             is_boundary = date_col != date_col.shift(1)

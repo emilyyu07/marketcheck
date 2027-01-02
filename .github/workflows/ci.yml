@@ -6,33 +6,26 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Least privilege: CI only ever reads the repository. Nothing here publishes,
-# comments, or writes tags, so the default write-capable token is unnecessary.
+# CI only reads the repository.
 permissions:
   contents: read
 
-# Supersede in-flight runs for the same ref. Pushing twice in a minute should
-# not leave a stale first run reporting on code nobody has any more.
+# Cancel in-flight runs when the same ref is pushed again.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Third-party and first-party actions are pinned by commit SHA rather than tag.
-# A tag is mutable, so `@v9` can be repointed at different code after review;
-# a digest cannot. The trailing comment records the human-readable version.
+# Actions are pinned by commit SHA because tags can be repointed.
 
 jobs:
   test:
     name: test (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
-      # Report every version's result. Default fail-fast cancels siblings on the
-      # first failure, which hides whether a break is version-specific or general.
+      # Report every version, so version-specific breaks are visible.
       fail-fast: false
       matrix:
-        # Spans the full `requires-python = ">=3.11"` claim in pyproject.toml.
-        # Asserting support for a version nothing tests is the same class of
-        # overstatement the tool itself exists to prevent.
+        # Every version allowed by requires-python.
         python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
@@ -41,23 +34,18 @@ jobs:
       - name: Install uv and Python ${{ matrix.python-version }}
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          # Overrides the .python-version pin so the matrix controls the interpreter.
+          # Overrides .python-version.
           python-version: ${{ matrix.python-version }}
           enable-cache: true
 
-      # `--locked` fails the build if uv.lock is missing or out of step with
-      # pyproject.toml, so CI verifies the recorded dependency graph instead of
-      # resolving a fresh one each run. Without it an upstream release could turn
-      # the build red on a commit that changed nothing.
+      # Fail if uv.lock is out of date rather than resolving new versions.
       - name: Install project and dev dependencies
         run: uv sync --locked
 
       - name: Run tests
         run: uv run pytest -q
 
-      # Verifies the [project.scripts] entry point resolves from an installed
-      # package. The integration tests import `app` directly, so a broken console
-      # script would pass the whole suite and still ship a broken binary.
+      # The tests import `app` directly, so check the installed entry point here.
       - name: Smoke-test the installed CLI
         run: uv run marketcheck --help
 
@@ -68,10 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Single version by design: [tool.mypy] pins python_version = "3.14", so
-      # mypy analyses 3.14 semantics whichever interpreter invokes it. Running it
-      # across the matrix would repeat identical work. Runtime compatibility on
-      # older versions is covered by the `test` job above.
+      # One version is enough: mypy's python_version is fixed in pyproject.toml.
       - name: Install uv and Python
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -84,7 +69,6 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
-      # Separate step from ruff so a red build names which gate failed without
-      # anyone opening the log.
+      # Separate from ruff so a failure names the gate.
       - name: Type-check (strict)
         run: uv run mypy src

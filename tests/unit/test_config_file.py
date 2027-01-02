@@ -78,9 +78,7 @@ class TestLoadConfigErrors:
             load_config(_write(tmp_path, "this is = = not toml\n"))
 
     def test_unknown_key_is_rejected(self, tmp_path: Path) -> None:
-        """A silently-ignored typo would leave the user believing they had
-        configured something they had not — the same quiet dishonesty as
-        reporting an unrun check as a pass."""
+        """A typo must be an error, not silently ignored."""
         with pytest.raises(ConfigError, match="unknown setting"):
             load_config(_write(tmp_path, "volume_anomly_multiplier = 15.0\n"))
 
@@ -114,9 +112,7 @@ class TestLoadConfigErrors:
 
     @pytest.mark.parametrize("key", ["output_format", "output_path", "strict"])
     def test_invocation_only_keys_are_rejected(self, tmp_path: Path, key: str) -> None:
-        """These describe how the command was invoked, not how validation should
-        behave. Accepting them from a file would let a committed config silently
-        redirect another user's output."""
+        """A shared config must not redirect another user's output."""
         value = "true" if key == "strict" else '"somewhere"'
         with pytest.raises(ConfigError, match="cannot be set in a config file"):
             load_config(_write(tmp_path, f"{key} = {value}\n"))

@@ -1,7 +1,6 @@
-"""
-    File loaders for CSV and Parquet data sources.
-    Checks if file exists and raises appropriate exceptions if not.
-    Uses Polars for efficient data loading and parsing.
+"""File loaders for CSV and Parquet data sources.
+
+Each loader raises a clear exception if the file is missing or cannot be parsed.
 """
 
 from __future__ import annotations

@@ -1,16 +1,9 @@
-"""Loading a ValidationConfig from a TOML file.
+"""Load a ValidationConfig from a flat TOML file.
 
+Keys map one-to-one onto `ValidationConfig` fields:
 
-The file is flat, mapping one-to-one onto `ValidationConfig` fields:
-
-    # marketcheck.toml
     volume_anomaly_multiplier = 15.0
-    gap_min_missing_bars = 2
     disabled_rules = ["temporal.outside_trading_hours"]
-
-Nested tables would read more nicely but require a mapping layer that can drift
-out of step with the model. Flat means the file is exactly the documented field
-list, and unknown keys are caught by the model itself.
 """
 
 from __future__ import annotations
@@ -23,18 +16,13 @@ from pydantic import ValidationError
 
 from marketcheck.models.config import ValidationConfig
 
-# Settings that describe how the command was invoked rather than how validation
-# should behave. Accepting these from a file would let a committed config silently
-# redirect another user's output, so they are rejected like any unknown key.
+# Invocation settings. Rejected in files so that a shared config cannot redirect
+# someone else's output.
 _CLI_ONLY_KEYS = frozenset({"output_format", "output_path", "strict"})
 
 
 class ConfigError(Exception):
-    """Raised when a config file cannot be read or is not valid.
-
-    A dedicated exception so the CLI can report a configuration mistake as a tool
-    error with a readable message, rather than surfacing a raw parse traceback.
-    """
+    """Raised when a config file cannot be read or is not valid."""
 
 
 def load_config(path: Path) -> ValidationConfig:
@@ -61,8 +49,7 @@ def load_config(path: Path) -> ValidationConfig:
     except OSError as exc:
         raise ConfigError(f"could not read {path}: {exc}") from exc
 
-    # Reported before model validation so the message names the specific problem
-    # ("set on the command line instead") rather than a generic unknown-key error.
+    # Checked first to give a more specific message than "unknown setting".
     invocation_keys = sorted(_CLI_ONLY_KEYS & raw.keys())
     if invocation_keys:
         raise ConfigError(
@@ -80,8 +67,7 @@ def load_config(path: Path) -> ValidationConfig:
 def _format_validation_error(path: Path, exc: ValidationError) -> str:
     """Turn a pydantic ValidationError into an actionable message.
 
-    Unknown keys are singled out and listed against the valid field names, because
-    the overwhelmingly likely cause is a typo and the fix is then obvious.
+    Unknown keys are listed alongside the valid field names, since they are usually typos.
     """
     unknown: list[str] = []
     other: list[str] = []
@@ -95,8 +81,7 @@ def _format_validation_error(path: Path, exc: ValidationError) -> str:
 
     lines = [f"invalid config in {path}:"]
     if unknown:
-        # Exclude invocation-only keys: listing them as valid would contradict the
-        # dedicated error raised for them above.
+        # Don't list keys that are rejected above.
         valid = ", ".join(
             sorted(set(ValidationConfig.model_fields) - _CLI_ONLY_KEYS)
         )

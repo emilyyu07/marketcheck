@@ -1,11 +1,10 @@
-"""
-Structural validation rules (5 rules).
+"""Structural validation rules (5 rules).
 
-These rules check the structure of the dataset, 
+These rules check the structure of the dataset,
 including required columns, data types, and timestamp ordering.
 
 Rule 1: MissingColumns
-Rule 2: InvalidDTypes
+Rule 2: InvalidDtypes
 Rule 3: UnsortedTimestamps
 Rule 4: NullValues
 Rule 5: DuplicateTimestamps
@@ -21,7 +20,7 @@ from marketcheck.validators.base import RuleContext, ValidationRule, register
 
 '''
 Rule 1: Missing Required Columns
-Checks if the dataset contains all required columns. 
+Checks if the dataset contains all required columns.
 If any required columns are missing, the rule fails.
 Produces CRITICAL severity regardless of which column(s) are missing.
 '''
@@ -77,10 +76,7 @@ class InvalidDtypes(ValidationRule):
         # absence, so listing missing columns here would double-report.
         checked_cols = [col for col in EXPECTED_DTYPES if col in df.columns]
 
-        # If NOTHING is inspectable there is no verdict to give. Without this
-        # guard the mismatch dict below is empty and falls through to PASS,
-        # claiming "all dtypes match" after checking zero columns -- the same
-        # false assurance as reporting an unrun rule as a pass.
+        # Without this guard, checking zero columns would report a pass.
         if not checked_cols:
             return ValidationResult(
                 rule_id=self.rule_id,
@@ -131,14 +127,13 @@ class InvalidDtypes(ValidationRule):
 
 '''
 Rule 3: Unsorted Timestamps
-Checks if the timestamps in the dataset are sorted in strictly ascending order.
-If any timestamp is not in strictly ascending order, the rule fails.
-Only STRICT decreases (timestamp[i] < timestamp[i-1]) are flagged.
+Checks if the timestamps in the dataset are in ascending order.
+If any timestamp is earlier than the one before it, the rule warns.
 Produces WARNING severity regardless of which row(s) are out of order.
 
 Key notes:
-Equal consecutive timestamps (ties), absent timestamp columns, and null
-timestamps are NOT flagged here.
+- equal consecutive timestamps are not flagged here (DuplicateTimestamps owns them)
+- null timestamps are not flagged here (NullValues owns them)
 '''
 @register
 class UnsortedTimestamps(ValidationRule):
@@ -172,10 +167,7 @@ class UnsortedTimestamps(ValidationRule):
                 message="Fewer than 2 rows, so sort order is not meaningful; skipped.",
             )
 
-        # Vectorized pass: pair each row with its predecessor via shift(1),
-        # then keep only rows where a strict decrease occurred. Nulls on either
-        # side make the comparison null (not True), so they're excluded
-        # automatically without extra filtering logic.
+        # Compare each row with the previous one. Null comparisons drop out.
         violations_df = (
             df.select(
                 pl.int_range(0, df.height).alias("index"),
@@ -226,9 +218,9 @@ class UnsortedTimestamps(ValidationRule):
         )
 
 '''
-Rule 4: Null / Missing Values 
+Rule 4: Null / Missing Values
 Checks if any required columns contain null or missing values.
-If any required columns contain null values, the rule fails.
+If any required columns contain null values, the rule warns.
 Produces WARNING severity regardless of which column(s) have nulls.
 '''
 @register
@@ -244,10 +236,7 @@ class NullValues(ValidationRule):
         # MissingColumns owns absent columns; only check columns that exist.
         checked_cols = [col for col in REQUIRED_COLUMNS if col in df.columns]
 
-        # Guard: if none of the required columns exist there is nothing to
-        # inspect, so the rule reports SKIP rather than a vacuous pass. This also
-        # avoids depending on unverified pl.any_horizontal([]) behaviour for an
-        # empty expression list.
+        # Nothing to inspect, so skip rather than pass.
         if not checked_cols:
             return ValidationResult(
                 rule_id=self.rule_id,
@@ -302,18 +291,12 @@ class NullValues(ValidationRule):
 '''
 Rule 5: Duplicate Timestamps
 Checks whether any timestamp value appears on more than one row, anywhere in
-the dataset.
-Produces CRITICAL severity regardless of which row(s) are affected or how many
-distinct duplicated values exist.
+the dataset. If any does, the rule fails.
+Produces CRITICAL severity regardless of which row(s) are affected.
 
 Key notes:
-- UnsortedTimestamps explicitly excludes ties (equal consecutive timestamps)
-  from its own scope specifically so this rule can own them without
-  double-reporting.
-- Null timestamps are excluded from consideration (NullValues owns nulls);
-  multiple nulls are not treated as duplicates of each other.
-- affected_rows counts individual rows participating in some duplicated
-  value, not the number of distinct duplicated values.
+- null timestamps are not treated as duplicates of each other (NullValues owns them)
+- affected_rows counts individual rows, not distinct duplicated values
 '''
 @register
 class DuplicateTimestamps(ValidationRule):

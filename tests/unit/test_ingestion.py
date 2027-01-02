@@ -49,14 +49,7 @@ class TestToCanonical:
 
 
 class TestTimezoneCoercion:
-    """Timezone-aware sources must be converted to ET wall-clock, not merely stripped.
-
-    Casting an aware column straight to a naive dtype keeps whatever clock values it
-    held, and polars normalises offsets to UTC on read — so a correct `09:30-05:00`
-    bar became a naive `14:30`, and every rule comparing against NYSE session hours
-    was then five hours wrong. Measured before the fix: 300 of 390 bars in a valid
-    session were reported outside trading hours.
-    """
+    """Aware timestamps must be converted to ET, not just stripped of their zone."""
 
     @staticmethod
     def _csv(tmp_path: Path, timestamps: list[str]) -> Path:
@@ -139,9 +132,7 @@ class TestTimezoneProvenance:
         assert to_canonical(load_csv(path), source_path=path).source_timezone == "UTC"
 
     def test_mixed_aware_and_naive_recorded(self, tmp_path: Path) -> None:
-        """This mixture cannot be parsed as one type, so the rows silently become
-        nulls. Recording it lets timezone_inconsistency name the cause instead of
-        leaving the user with unexplained nulls."""
+        """Some of these rows become null, so the cause has to be recorded."""
         path = TestTimezoneCoercion._csv(
             tmp_path, ["2024-01-02 09:30:00", "2024-01-02T14:31:00+00:00"]
         )
@@ -173,16 +164,7 @@ class TestTimezoneProvenance:
 
 
 class TestTimestampParseRobustness:
-    """Parsing must never destroy valid rows, and must never raise.
-
-    `cast(Datetime)` was wrong twice over: deprecated (removed in polars 2.0), and
-    destructive — given ["2024-01-02 09:30:00", "not-a-date"] it returned
-    [None, None], nulling the valid row. Replacing it with an expression-based
-    `str.to_datetime` then introduced the opposite failure: polars refuses format
-    inference inside an expression when a timezone appears in the data, raising a
-    ComputeError and costing the user their entire report. The parse therefore runs
-    eagerly on the Series, with a null fallback for wholly unparseable input.
-    """
+    """Parsing must not null valid rows or raise on bad ones."""
 
     @staticmethod
     def _coerce(values: list[str]) -> list[datetime | None]:
@@ -246,9 +228,7 @@ class TestProvenanceAccuracy:
         return describe_timestamp_timezone(pl.DataFrame({"timestamp": values}))
 
     def test_aware_plus_garbage_is_not_reported_as_mixed(self) -> None:
-        """Only date-like values participate. Otherwise one unparseable value would
-        be mistaken for a naive timestamp, and the rule would report a CRITICAL
-        "mixes aware and naive values" on a file with no naive timestamp at all."""
+        """A garbage value must not be mistaken for a naive timestamp."""
         assert self._describe(["2024-01-02T09:30:00-05:00", "nope"]) == "UTC"
 
     def test_naive_plus_garbage_is_not_reported_as_mixed(self) -> None:

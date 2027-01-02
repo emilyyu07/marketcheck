@@ -30,14 +30,7 @@ ALL_NUMERICAL_RULES = [
 def _price_df(
     closes: list[float | None], dates: list[str] | None = None
 ) -> pl.DataFrame:
-    """Build a close/timestamp DataFrame for price-jump testing.
-
-    Args:
-        closes: close prices, one per row.
-        dates: optional YYYY-MM-DD per row. Defaults to all rows on one date
-            (i.e. every transition is intraday). Times increment by a minute so
-            ordering is well defined.
-    """
+    """Build close prices one minute apart, all on one date unless *dates* is given."""
     if dates is None:
         dates = ["2024-01-02"] * len(closes)
     stamps = []
@@ -150,11 +143,7 @@ class TestOhlcRangeViolation:
         assert result.status == Status.PASS
 
     def test_skip_ohlc_column_missing(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """Dropping OHLC columns must not crash; MissingColumns owns absence.
-
-        With only `close` left, no check has both operands present, so there is
-        nothing comparable -> PASS/skip.
-        """
+        """With only `close` left there is nothing to compare, so the rule skips."""
         df = sample_ohlcv_df.drop(["open", "high", "low"])
         result = OhlcRangeViolation().validate(_make_dataset(df), _make_context())
 
@@ -185,10 +174,7 @@ class TestOhlcRangeViolation:
         assert result.status == Status.PASS
 
     def test_pass_negative_prices_not_flagged_here(self) -> None:
-        """Documents the deliberate scope boundary: a geometrically valid bar
-        with negative prices PASSES this rule. Sign pathologies belong to
-        numerical.impossible_values, not to this rule. See PROJECT_STATUS.md.
-        """
+        """Negative prices belong to ImpossibleValues, not this rule."""
         df = _bar(open_=-5.0, high=-1.0, low=-10.0, close=-3.0)
         result = OhlcRangeViolation().validate(_make_dataset(df), _make_context())
 
@@ -251,11 +237,7 @@ class TestOhlcRangeViolation:
         assert "high < close" in failed
 
     def test_fail_row_with_multiple_violations_counted_once(self) -> None:
-        """affected_rows counts distinct ROWS, not individual failed checks.
-
-        This locks in the distinct-row semantics (mirroring NullValues) over a
-        naive sum-of-failed-checks count.
-        """
+        """affected_rows counts rows, not failed checks."""
         df = _bar(open_=100.0, high=90.0, low=99.0, close=100.0)
         result = OhlcRangeViolation().validate(_make_dataset(df), _make_context())
 
@@ -300,11 +282,7 @@ class TestOhlcRangeViolation:
         assert violation["close"] == 100.0
 
     def test_fail_partial_columns_still_checked(self) -> None:
-        """With only high and low present, the high<low check still applies.
-
-        Mirrors NullValues' 'check what exists' approach rather than skipping
-        the whole rule because open/close are absent.
-        """
+        """high < low is still checked when open and close are absent."""
         df = pl.DataFrame({"high": [98.0], "low": [99.0]})
         result = OhlcRangeViolation().validate(_make_dataset(df), _make_context())
 
@@ -330,9 +308,7 @@ class TestOhlcRangeViolation:
 
 
 # ---------------------------------------------------------------------------
-# VolumeAnomaly — full test suite
-#
-# Defaults under test: multiplier=10.0, window=20, centered, high-side only.
+# VolumeAnomaly — full test suite (defaults: 10x multiplier, 20-bar centered window)
 # ---------------------------------------------------------------------------
 
 class TestVolumeAnomaly:
@@ -370,10 +346,7 @@ class TestVolumeAnomaly:
         assert result.status == Status.SKIP
 
     def test_pass_genuine_event_sized_spike_not_flagged(self) -> None:
-        """A 4x spike — the size of a real earnings/news day — must NOT be
-        flagged at the default 10x threshold. This is the deliberate calibration:
-        genuine market events run 2-5x, so flagging them would spam the report
-        and destroy trust in it."""
+        """Real events run 2-5x, so a 4x spike must not be flagged."""
         volumes = [1000] * 30
         volumes[15] = 4000
         result = VolumeAnomaly().validate(_make_dataset(_volume_df(volumes)), _make_context())
@@ -381,19 +354,13 @@ class TestVolumeAnomaly:
         assert result.status == Status.PASS
 
     def test_pass_all_zero_volume_not_flagged(self) -> None:
-        """An entirely zero-volume stretch must not produce violations.
-
-        Guards the zero-median trap: without it, `v > 10 * 0` would be true for
-        any positive volume, and even here a naive implementation could misbehave.
-        """
+        """An all-zero stretch must not produce violations."""
         result = VolumeAnomaly().validate(_make_dataset(_volume_df([0] * 30)), _make_context())
 
         assert result.status == Status.PASS
 
     def test_pass_zero_median_does_not_flag_positive_volume(self) -> None:
-        """THE key trap: in a mostly-zero (illiquid/halted) stretch the rolling
-        median is 0, so an unguarded `v > k * 0` would flag every positive bar.
-        A lone small positive volume must NOT be reported."""
+        """With a zero median, any positive volume would exceed `k * 0` if unguarded."""
         volumes = [0] * 30
         volumes[15] = 5
         result = VolumeAnomaly().validate(_make_dataset(_volume_df(volumes)), _make_context())
@@ -409,9 +376,7 @@ class TestVolumeAnomaly:
         assert result.status == Status.PASS
 
     def test_pass_low_outlier_not_flagged_high_side_only(self) -> None:
-        """Documents the deliberate v1 scope: this rule is HIGH-side only.
-        A collapse from 1000 to 1 share is not reported, because low-side
-        detection roughly doubles false positives on legitimately thin bars."""
+        """Only high volume is flagged; low volume is normal on thin bars."""
         volumes = [1000] * 30
         volumes[15] = 1
         result = VolumeAnomaly().validate(_make_dataset(_volume_df(volumes)), _make_context())
@@ -435,9 +400,7 @@ class TestVolumeAnomaly:
         assert v["ratio"] == 100.0
 
     def test_warn_spike_does_not_mask_itself(self) -> None:
-        """A single extreme outlier must still be caught — the specific failure
-        mode that makes global z-score unusable here (the outlier inflates std
-        and hides). A rolling MEDIAN baseline is unmoved by it."""
+        """An extreme outlier must not hide itself by inflating the baseline."""
         volumes = [1000] * 30
         volumes[15] = 10_000_000
         result = VolumeAnomaly().validate(_make_dataset(_volume_df(volumes)), _make_context())
@@ -529,19 +492,10 @@ class TestVolumeAnomaly:
     # --- Message format checks ------------------------------------------------
 
     def test_pass_realistic_intraday_u_shape_no_false_positives(self) -> None:
-        """THE decisive property of this rule's design, locked in as a regression.
+        """A normal U-shaped volume day must produce no findings.
 
-        Real intraday volume is U-shaped: the open runs ~30x midday and the close
-        ~15x. Across 3 sessions of 390 minute-bars, a centered rolling-median
-        baseline must produce ZERO false positives, because each bar is judged
-        against temporal neighbours that share its position in the profile.
-
-        Measured alternatives on this exact series, for contrast:
-          - global 10x-median  -> 132 bars flagged
-          - global z-score > 3 ->  45 bars flagged
-        Both would flag only legitimate open/close bars, making the report
-        useless. This test fails if anyone swaps the baseline for a global
-        statistic.
+        The open runs ~30x midday volume. A global median flags 132 of these bars and a
+        z-score 45; a rolling median flags none.
         """
         def session() -> list[int]:
             out: list[int] = []
@@ -588,9 +542,7 @@ class TestVolumeAnomaly:
     # --- Message format checks (VolumeAnomaly) --------------------------------
 
     def test_warn_message_is_worded_as_review_not_corruption(self) -> None:
-        """The message must invite review rather than assert corruption: a spike
-        is indistinguishable from a genuine market event at this layer, and
-        overclaiming would undermine trust in the whole report."""
+        """The message must suggest review, not assert corruption."""
         volumes = [1000] * 30
         volumes[15] = 100_000
         result = VolumeAnomaly().validate(_make_dataset(_volume_df(volumes)), _make_context())
@@ -618,11 +570,7 @@ class TestVolumeAnomaly:
 
 
 # ---------------------------------------------------------------------------
-# ImpossibleValues — full test suite (rule 14)
-#
-# Asymmetry under test: prices flagged at <= 0, volume only at < 0
-# (volume == 0 is legitimate). Plus NaN price detection, and no-trade-bar
-# tagging for the vendor 0/0/0/0 + volume 0 encoding.
+# ImpossibleValues — full test suite
 # ---------------------------------------------------------------------------
 
 class TestImpossibleValues:
@@ -647,9 +595,7 @@ class TestImpossibleValues:
         assert result.status == Status.SKIP
 
     def test_pass_zero_volume_is_legitimate(self) -> None:
-        """THE key asymmetry: volume == 0 is legitimate (illiquid name, halted
-        trading, a session with no prints) and must NOT be flagged, even though
-        a price of 0 would be."""
+        """Zero volume is legitimate, unlike a zero price."""
         df = _bar().with_columns(pl.lit(0, dtype=pl.Int64).alias("volume"))
         result = ImpossibleValues().validate(_make_dataset(df), _make_context())
 
@@ -706,9 +652,7 @@ class TestImpossibleValues:
         assert "low <= 0" in result.details["violations"][0]["failed_checks"]
 
     def test_fail_geometrically_valid_negative_bar_is_caught_here(self) -> None:
-        """Closes the gap OhlcRangeViolation deliberately left open: this bar is
-        geometrically self-consistent (and PASSES that rule) but is
-        economically impossible, so THIS rule must catch it."""
+        """This bar passes OhlcRangeViolation but has impossible prices."""
         df = _bar(open_=-5.0, high=-1.0, low=-10.0, close=-3.0)
 
         assert OhlcRangeViolation().validate(_make_dataset(df), _make_context()).status == (
@@ -723,9 +667,7 @@ class TestImpossibleValues:
     # --- FAIL cases: NaN (not a number) ---------------------------------------
 
     def test_fail_nan_price_detected(self) -> None:
-        """NaN is flagged. This is the hole that spanned the whole ruleset:
-        is_null() is False for NaN, the dtype is still Float64, and every
-        comparison against NaN is False, so no other rule catches it."""
+        """NaN is not null and has the right dtype, so only this rule names it."""
         df = _bar(open_=float("nan"))
         result = ImpossibleValues().validate(_make_dataset(df), _make_context())
 
@@ -733,14 +675,7 @@ class TestImpossibleValues:
         assert "open is NaN" in result.details["violations"][0]["failed_checks"]
 
     def test_fail_nan_in_high_evades_every_other_rule(self) -> None:
-        """The decisive case for having an explicit is_nan() check.
-
-        Polars uses a TOTAL ORDER where NaN sorts above all numbers (not
-        IEEE-754). So a NaN in `high` makes every "high < ..." comparison False
-        and `OhlcRangeViolation` passes it, while `NullValues` also passes it
-        (is_null() is False for NaN). Without this rule, a NaN in `high` is
-        undetectable by anything in the codebase.
-        """
+        """A NaN `high` passes every other rule, because polars sorts NaN above all numbers."""
         from marketcheck.validators.structural import NullValues
 
         ds = _make_dataset(_bar(high=float("nan")))
@@ -753,10 +688,7 @@ class TestImpossibleValues:
         assert "high is NaN" in result.details["violations"][0]["failed_checks"]
 
     def test_fail_nan_elsewhere_is_diagnosed_correctly_not_as_geometry(self) -> None:
-        """For NaN in open/low/close, OhlcRangeViolation does trip — but reports a
-        GEOMETRY failure ('high < close'), misdiagnosing the problem. This rule
-        names the actual cause, which is the other half of why the explicit NaN
-        check matters."""
+        """OhlcRangeViolation also trips here, but misreports NaN as a geometry problem."""
         ds = _make_dataset(_bar(close=float("nan")))
 
         geometry = OhlcRangeViolation().validate(ds, _make_context())
@@ -812,9 +744,7 @@ class TestImpossibleValues:
     # --- FAIL cases: no-trade bar tagging (Option B) ---------------------------
 
     def test_fail_no_trade_bar_is_tagged_not_four_findings(self) -> None:
-        """The vendor 0/0/0/0 + volume 0 encoding is still reported (the bar is
-        unusable for research) but labelled as one clear diagnosis rather than
-        four redundant '<= 0' findings."""
+        """A no-trade bar gets one label rather than four '<= 0' findings."""
         df = pl.DataFrame(
             {
                 "open": [0.0],
@@ -840,9 +770,7 @@ class TestImpossibleValues:
         assert result.details["no_trade_bar_count"] == 1
 
     def test_fail_all_zero_prices_with_volume_is_not_no_trade(self) -> None:
-        """All-zero prices WITH positive volume is contradictory (trades at price
-        zero?), so it is genuinely corrupt rather than a vendor convention and
-        must NOT get the no-trade label."""
+        """Zero prices with positive volume are corrupt, not a no-trade bar."""
         df = pl.DataFrame(
             {
                 "open": [0.0],
@@ -980,12 +908,7 @@ class TestImpossibleValues:
 
 
 # ---------------------------------------------------------------------------
-# SuspiciousPriceJump — full test suite
-#
-# Defaults: intraday 20%, overnight 50%, split tolerance 2%.
-# Division of labour: split-shaped ratios AT SESSION BOUNDARIES belong to
-# CorporateActionDiscontinuity and are excluded here; the same ratio INTRADAY
-# is a bad tick and stays here.
+# SuspiciousPriceJump — full test suite (defaults: intraday 20%, overnight 50%)
 # ---------------------------------------------------------------------------
 
 class TestSuspiciousPriceJump:
@@ -1045,9 +968,7 @@ class TestSuspiciousPriceJump:
         assert result.status == Status.PASS
 
     def test_pass_zero_previous_close_skipped(self) -> None:
-        """A zero previous close would make the ratio infinite. Those rows are
-        skipped — ImpossibleValues owns non-positive prices — rather than
-        producing a garbage or crashing comparison."""
+        """A zero previous close gives an infinite ratio; ImpossibleValues owns it."""
         result = SuspiciousPriceJump().validate(
             _make_dataset(_price_df([0.0, 100.0])), _make_context()
         )
@@ -1055,9 +976,7 @@ class TestSuspiciousPriceJump:
         assert result.status == Status.PASS
 
     def test_pass_overnight_move_below_overnight_threshold(self) -> None:
-        """A 30% overnight gap is below the 50% overnight threshold, even though
-        it would exceed the 20% intraday threshold. Proves the threshold really is
-        selected by transition type."""
+        """30% is above the intraday threshold but below the overnight one."""
         result = SuspiciousPriceJump().validate(
             _make_dataset(_price_df([100.0, 130.0], ["2024-01-02", "2024-01-03"])),
             _make_context(),
@@ -1087,9 +1006,7 @@ class TestSuspiciousPriceJump:
         assert result.status == Status.PASS
 
     def test_pass_split_within_tolerance_excluded(self) -> None:
-        """Real splits rarely land exactly on the ratio because the price also
-        moves on genuine trading, so a near-2:1 ratio inside tolerance is still
-        recognised as a split."""
+        """Trading moves the price too, so near-2:1 ratios still count as splits."""
         result = SuspiciousPriceJump().validate(
             _make_dataset(_price_df([100.0, 50.5], ["2024-01-02", "2024-01-03"])),
             _make_context(),
@@ -1098,14 +1015,7 @@ class TestSuspiciousPriceJump:
         assert result.status == Status.PASS
 
     def test_warn_split_shaped_ratio_intraday_is_still_flagged(self) -> None:
-        """THE key refinement: a split takes effect only between sessions, so an
-        exact halving WITHIN a session is a bad tick, not a 2:1 split, and must
-        remain this rule's finding.
-
-        Without gating the exclusion on session boundaries there would be a blind
-        spot at precisely the ratios corruption tends to produce (halving or
-        doubling from a units/decimal error).
-        """
+        """Splits never happen mid-session, so an intraday halving is a bad tick."""
         result = SuspiciousPriceJump().validate(
             _make_dataset(_price_df([100.0, 50.0])), _make_context()  # same date
         )
@@ -1142,9 +1052,7 @@ class TestSuspiciousPriceJump:
         assert v["threshold_pct"] == 20.0
 
     def test_warn_decimal_shift_error(self) -> None:
-        """A 10x decimal-shift error (+900%) is caught even overnight, where the
-        threshold is loosest — and 10.0 IS a known reverse-split ratio, so this
-        also confirms that only *boundary* transitions get the split exemption."""
+        """A 10x ratio matches a reverse split, but only between sessions."""
         result = SuspiciousPriceJump().validate(
             _make_dataset(_price_df([100.0, 1000.0])), _make_context()  # intraday
         )
@@ -1189,9 +1097,7 @@ class TestSuspiciousPriceJump:
         assert result.details["intraday_threshold_pct"] == 5.0
 
     def test_warn_no_timestamp_treated_as_overnight(self) -> None:
-        """Without timestamps, session boundaries are unknowable, so the looser
-        overnight threshold is applied rather than manufacturing intraday
-        violations. A 30% move therefore passes."""
+        """Without timestamps the looser overnight threshold applies, so 30% passes."""
         df = pl.DataFrame({"close": [100.0, 130.0]}, schema={"close": pl.Float64})
         result = SuspiciousPriceJump().validate(_make_dataset(df), _make_context())
 

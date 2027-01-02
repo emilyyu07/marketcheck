@@ -12,21 +12,15 @@ license = "MIT"
 authors = [
     { name = "Emily Yu" },
 ]
-# Each floor is the lowest version the full suite actually passes on, established
-# by running it against that version -- not inferred. The previous floors were
-# optimistic guesses, and `polars>=0.20` was outright false: `schema.py` imports
-# `polars._typing`, which did not exist before 1.0 (it was `polars.type_aliases`),
-# so the package could not be imported at all on a resolution the range invited.
+# Each floor is the lowest version the full test suite passes on.
 dependencies = [
-    # 1.22 renamed the rolling aggregations' `min_periods` to `min_samples`, which
-    # `numerical.volume_anomaly` passes by keyword. 1.20 fails 37 tests.
+    # 1.22 renamed rolling `min_periods` to `min_samples`.
     "polars>=1.22",
-    # 2.0 passes unmodified; `extra="forbid"`, `model_copy` and `model_dump` are
-    # all v2-era API, so the original floor was the one honest guess here.
+    # Uses the v2 API.
     "pydantic>=2",
-    # 4.x fails at import (collection errors across 7 test modules); 5.0 passes.
+    # 4.x fails at import.
     "pandas-market-calendars>=5.0",
-    # 0.9 fails 28 tests, all in the CLI colour paths; 0.15 passes.
+    # 0.9 fails the CLI colour tests.
     "typer>=0.15",
 ]
 
@@ -41,8 +35,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.mypy]
-# Matches the interpreter the project actually runs on. Pinning 3.11 here made
-# mypy reject numpy's own stubs, which use 3.12+ `type` statements.
+# numpy's stubs use 3.12+ syntax, so 3.11 fails here.
 python_version = "3.14"
 strict = true
 packages = ["marketcheck"]

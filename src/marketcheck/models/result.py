@@ -71,10 +71,8 @@ class DatasetSummary(BaseModel):
     overall_message: str = ""
     """Why the overall status is what it is, when that is not self-evident.
 
-    Populated when the outcome is driven by something other than an individual
-    rule finding -- a dataset with no rows, or a run in which no rule produced a
-    real verdict. Both cases would otherwise surface as a bare status with no
-    explanation of why nothing was checked.
+    Set when no individual finding explains it: a dataset with no rows, or a run in which
+    no rule produced a verdict.
     """
 
     total_rules_run: int = 0

@@ -9,11 +9,10 @@ from pydantic import BaseModel, ConfigDict
 
 
 class CanonicalDataset(BaseModel):
-    """A validated, normalized OHLCV dataset ready for validation rules.
+    """A normalized OHLCV dataset ready for validation rules.
 
-    Wraps a Polars DataFrame that has been through schema coercion and
-    column normalization. Carries metadata about the dataset for use by
-    validators and reporting.
+    Wraps a Polars DataFrame that has been through schema coercion and column
+    normalization, with metadata for use by validators and reporting.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -37,14 +36,8 @@ class CanonicalDataset(BaseModel):
     """Latest timestamp in the dataset."""
 
     source_timezone: str | None = None
-    """What timezone information the SOURCE timestamps carried, before coercion.
+    """What timezone information the source timestamps carried, before coercion to naive ET.
 
-    Coercion normalises timestamps to naive ET wall-clock, which destroys the
-    original representation, so this is recorded during ingestion for
-    `temporal.timezone_inconsistency` to report on.
-
-    One of: `None` (no timestamp column), a timezone name such as `"UTC"` (the
-    source was timezone-aware), `"naive"` (no timezone information), `"mixed"`
-    (offset-bearing and offset-free values in the same column, which cannot be
-    parsed as one type and silently becomes nulls), or `"unparsed"`.
+    One of: `None` (no timestamp column), a timezone name such as `"UTC"`, `"naive"`,
+    `"mixed"` (aware and naive values in the same column), or `"unparsed"`.
     """

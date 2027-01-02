@@ -15,6 +15,11 @@ from marketcheck.validators.signatures import (
 Rule: Corporate Action Discontinuity
 Flags session-boundary price discontinuities whose ratio matches a known stock
 split, indicating the data appears unadjusted for that action.
+
+Key notes:
+- only splits are detected; dividends are too small to tell from normal movement
+- splits are inferred from the price ratio, not confirmed against external data
+- large moves that do not match a split belong to SuspiciousPriceJump
 '''
 @register
 class CorporateActionDiscontinuity(ValidationRule):
@@ -41,14 +46,11 @@ class CorporateActionDiscontinuity(ValidationRule):
             return _result(Status.PASS, message)
 
         def _skip(message: str) -> ValidationResult:
-            """Rule could not evaluate the data. Never reported as a pass, since
-            "I did not check this" is not the same as "this is fine"."""
+            """Rule could not evaluate the data."""
             return _result(Status.SKIP, message)
 
-        # MissingColumns owns absent columns. `close` is the signal and
-        # `timestamp` is required to identify session boundaries -- a split only
-        # ever takes effect between sessions, so without dates this rule has no
-        # way to distinguish a split from an intraday bad tick and must not guess.
+        # Splits only happen between sessions, so `timestamp` is needed to tell a split from
+        # an intraday bad tick.
         if "close" not in df.columns:
             return _skip("No close column present; skipped.")
         if "timestamp" not in df.columns:
@@ -61,9 +63,7 @@ class CorporateActionDiscontinuity(ValidationRule):
         tolerance = context.config.split_ratio_tolerance
         has_volume = "volume" in df.columns
 
-        # A session boundary is simply a change of calendar date between
-        # consecutive rows. For daily data every pair qualifies, which is what
-        # keeps the rule frequency-agnostic.
+        # A change of date is a session boundary. In daily data every pair qualifies.
         date_col = pl.col("timestamp").dt.date()
         is_boundary = date_col != date_col.shift(1)
 
@@ -89,9 +89,7 @@ class CorporateActionDiscontinuity(ValidationRule):
         )
 
         candidates = base.filter(
-            # Non-positive prices would make the ratio meaningless or infinite;
-            # ImpossibleValues owns those rows. Nulls fall out automatically
-            # because comparisons against null yield null, not True.
+            # ImpossibleValues owns non-positive prices. Null comparisons drop out.
             (pl.col("previous_close") > 0)
             & (pl.col("close") > 0)
             # Boundary-only, and the signature match is the sole magnitude filter.
@@ -103,8 +101,7 @@ class CorporateActionDiscontinuity(ValidationRule):
         if affected_rows == 0:
             return _pass("No corporate-action discontinuities detected.")
 
-        # Tally inferred actions over the FULL candidate set so the summary stays
-        # accurate even when `details` is truncated below.
+        # Count over all candidates, since `details` is truncated below.
         inferred_action_counts: dict[str, int] = {}
         for row_ratio in candidates.get_column("ratio").to_list():
             label = label_split_ratio(row_ratio, tolerance)
@@ -128,8 +125,7 @@ class CorporateActionDiscontinuity(ValidationRule):
             violations.append(violation)
 
         first = violations[0]
-        # "consistent with" / "appears unadjusted", never "a split occurred":
-        # the inference is unverifiable without a corporate-actions feed.
+        # Hedge the wording: the split is inferred, not confirmed.
         message = (
             f"{affected_rows} price discontinuit{'y' if affected_rows == 1 else 'ies'} "
             f"consistent with stock split(s); data appears unadjusted "

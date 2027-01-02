@@ -31,9 +31,7 @@ def _result(status: Status, rule_id: str = "test.rule") -> ValidationResult:
 
 @pytest.fixture
 def broken_rule() -> Iterator[type[ValidationRule]]:
-    """Temporarily register a rule that raises, to exercise the runner's
-    generic-exception path. Removed afterwards so the global REGISTRY is
-    unchanged for other tests."""
+    """Temporarily register a rule that raises an unexpected exception."""
 
     class DeliberatelyBrokenRule(ValidationRule):
         rule_id = "test.broken"
@@ -55,12 +53,7 @@ def broken_rule() -> Iterator[type[ValidationRule]]:
 
 @pytest.fixture
 def unimplemented_rule() -> Iterator[type[ValidationRule]]:
-    """Temporarily register a rule that raises NotImplementedError.
-
-    Every real rule is now implemented, so the runner's stub-handling path needs a
-    synthetic rule to exercise it. Keeping the test means the guarantee survives
-    if a stub is ever added again.
-    """
+    """Temporarily register a rule that raises NotImplementedError."""
 
     class NotYetImplementedRule(ValidationRule):
         rule_id = "test.unimplemented"
@@ -91,9 +84,7 @@ class TestRunner:
     def test_unimplemented_rule_is_skipped_not_passed(
         self, sample_ohlcv_df: pl.DataFrame, unimplemented_rule: type[ValidationRule]
     ) -> None:
-        """A stub must never be reported as a pass — that would claim an
-        unimplemented check had verified the data. All 14 real rules are now
-        implemented, so this uses a synthetic stub to keep the guarantee tested."""
+        """A rule that didn't run must not be reported as a pass."""
         dataset = to_canonical(sample_ohlcv_df, source_path="test.csv")
         results = run_validation(dataset)
 
@@ -204,11 +195,7 @@ class TestAggregatorCounts:
     def test_skipped_count_is_no_longer_hardcoded_zero(
         self, sample_ohlcv_df: pl.DataFrame
     ) -> None:
-        """Regression guard: total_skipped was previously hardcoded to 0.
-
-        Uses a dataset with no `volume` column so at least one rule genuinely
-        skips. It deliberately does not rely on an unimplemented rule, since every
-        rule is now implemented and a clean file produces no skips at all."""
+        """Dropping `volume` forces at least one rule to skip."""
         dataset = to_canonical(sample_ohlcv_df.drop("volume"), source_path="test.csv")
         summary = aggregate(run_validation(dataset), dataset)
 
@@ -246,8 +233,7 @@ class TestAggregatorOverallStatus:
         )
 
     def test_all_skipped_is_not_a_pass(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """DD4. If nothing produced a real verdict, 'pass' would be a false
-        all-clear on a file that was never actually checked."""
+        """If nothing produced a verdict, the run must not report a pass."""
         assert (
             self._summary([Status.SKIP, Status.SKIP], sample_ohlcv_df) == Status.WARN
         )
@@ -259,8 +245,7 @@ class TestRunnerSkipVisibility:
     def test_disabled_rule_is_reported_as_skipped(
         self, sample_ohlcv_df: pl.DataFrame
     ) -> None:
-        """Omitting it would leave a reader unable to tell "14 rules, 1 disabled"
-        from "this tool only has 13 rules"."""
+        """Disabled rules stay visible in the report."""
         dataset = to_canonical(sample_ohlcv_df, source_path="test.csv")
         config = ValidationConfig(disabled_rules=["structural.missing_columns"])
         results = run_validation(dataset, config=config)
@@ -282,8 +267,7 @@ class TestRunnerSkipVisibility:
     def test_category_filter_omits_rather_than_lists_skips(
         self, sample_ohlcv_df: pl.DataFrame
     ) -> None:
-        """A category filter is an explicit narrowing of scope, so listing every
-        other rule as skipped would be noise rather than transparency."""
+        """A category filter omits other rules rather than listing them as skips."""
         dataset = to_canonical(sample_ohlcv_df, source_path="test.csv")
         config = ValidationConfig(enabled_categories=["structural"])
         results = run_validation(dataset, config=config)
@@ -311,9 +295,7 @@ class TestZeroRowDataset:
         return to_canonical(df, source_path="empty.csv")
 
     def test_zero_rows_is_not_a_pass(self) -> None:
-        """Some rules reach real verdicts on an empty frame (the columns exist, so
-        the schema is genuinely checkable), which would otherwise add up to an
-        overall PASS on a file containing no data at all."""
+        """Some rules pass on an empty frame, but the overall status must not."""
         dataset = self._empty_dataset()
         summary = aggregate(run_validation(dataset), dataset)
 

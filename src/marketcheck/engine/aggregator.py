@@ -25,12 +25,7 @@ def aggregate(
     total_failed = sum(1 for r in results if r.status == Status.FAIL)
     total_skipped = sum(1 for r in results if r.status == Status.SKIP)
 
-    # Determine worst-case overall status.
-    #
-    # SKIP deliberately does not worsen the outcome -- a rule that could not run
-    # found no problem. But it must not manufacture a clean bill of health either:
-    # if NOTHING produced a real verdict, "pass" would be a false all-clear on a
-    # file that was never actually checked. That case reports WARN instead.
+    # Skips don't worsen the outcome, but a run with no real verdicts is WARN, not PASS.
     overall_message = ""
     if total_failed > 0:
         overall = Status.FAIL
@@ -49,10 +44,7 @@ def aggregate(
         overall = Status.WARN
         overall_message = "No rules were run, so nothing about this data has been verified."
 
-    # A dataset with no rows cannot earn a clean bill of health. Some rules still
-    # reach real verdicts on an empty frame (the columns exist, so the schema is
-    # genuinely checkable), which would otherwise add up to an overall PASS on a
-    # file containing no data at all.
+    # Some rules pass on an empty frame (e.g. the columns exist), so force WARN here.
     if dataset.row_count == 0 and overall != Status.FAIL:
         overall = Status.WARN
         overall_message = (
@@ -67,8 +59,7 @@ def aggregate(
         end_time=dataset.end_time,
         overall_status=overall,
         overall_message=overall_message,
-        # "Attempted", not "produced a verdict", so that
-        # passed + warned + failed + skipped reconciles to this exactly.
+        # Includes skips, so it equals the sum of the four counts.
         total_rules_run=len(results),
         total_passed=total_passed,
         total_warned=total_warned,

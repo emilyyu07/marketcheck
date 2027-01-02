@@ -128,9 +128,7 @@ class TestCorporateActionDiscontinuity:
         assert result.status == Status.SKIP
 
     def test_pass_split_ratio_intraday_is_not_a_split(self) -> None:
-        """A split takes effect only between sessions, so an exact halving WITHIN
-        a session is not a corporate action and must not be claimed as one.
-        (SuspiciousPriceJump owns that row instead.)"""
+        """Splits never happen mid-session; SuspiciousPriceJump owns this row."""
         result = CorporateActionDiscontinuity().validate(
             _make_dataset(_intraday([100.0, 50.0])), _make_context()
         )
@@ -164,9 +162,7 @@ class TestCorporateActionDiscontinuity:
         assert result.status == Status.PASS
 
     def test_pass_dividend_sized_drop_not_detected(self) -> None:
-        """Documents the honest limitation: a ~1.5% dividend drop is
-        indistinguishable from ordinary movement, so dividends are undetectable
-        by ratio matching. This rule detects SPLITS only, despite its name."""
+        """Dividend-sized drops look like normal movement, so they are not detected."""
         result = CorporateActionDiscontinuity().validate(
             _make_dataset(_daily([100.0, 98.5])), _make_context()
         )
@@ -193,9 +189,7 @@ class TestCorporateActionDiscontinuity:
         assert v["inferred_action"] == "2:1 split"
 
     def test_warn_three_for_two_split_below_jump_threshold(self) -> None:
-        """A 3:2 split is only -33.33%, BELOW SuspiciousPriceJump's 50% overnight
-        threshold. Detecting it here is exactly why this rule has no magnitude
-        threshold — with one, this real split would be reported by neither rule."""
+        """A 3:2 split is below SuspiciousPriceJump's threshold, so this rule must catch it."""
         result = CorporateActionDiscontinuity().validate(
             _make_dataset(_daily([150.0, 100.0])), _make_context()
         )
@@ -306,9 +300,7 @@ class TestCorporateActionDiscontinuity:
     # --- Message wording ------------------------------------------------------
 
     def test_warn_message_says_unadjusted_not_corrupt(self) -> None:
-        """A finding means the data is raw, not broken — and the inference is
-        unverifiable without a corporate-actions feed, so the wording must hedge
-        ('consistent with') rather than assert that a split occurred."""
+        """The split is inferred, so the message must hedge."""
         result = CorporateActionDiscontinuity().validate(
             _make_dataset(_daily([100.0, 50.0])), _make_context()
         )
@@ -338,10 +330,7 @@ class TestCorporateActionDiscontinuity:
 
 
 # ---------------------------------------------------------------------------
-# Mutual exclusion with SuspiciousPriceJump
-#
-# The pair must partition large moves: every row is reported by at most one of
-# them, and a large boundary move is never dropped by both.
+# Mutual exclusion with SuspiciousPriceJump: each large move has exactly one owner
 # ---------------------------------------------------------------------------
 
 class TestGapRulePartition:
@@ -376,9 +365,7 @@ class TestGapRulePartition:
         assert action == Status.PASS
 
     def test_small_split_is_not_missed_by_both(self) -> None:
-        """A 3:2 split (-33%) sits below the jump rule's 50% overnight threshold.
-        Regression guard for the gap that a magnitude threshold here would create:
-        exactly one rule must still report it."""
+        """A 3:2 split is below the jump rule's threshold but must still be reported once."""
         jump, action = self._statuses(_daily([150.0, 100.0]))
 
         assert jump == Status.PASS

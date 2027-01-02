@@ -29,11 +29,7 @@ ALL_TEMPORAL_RULES = [
 ]
 
 def _df_for_dates(date_strs: list[str], hour: int = 10, minute: int = 0) -> pl.DataFrame:
-    """Build a timestamp-only DataFrame with one row per given date (YYYY-MM-DD).
-
-    Times default to 10:00 (inside regular hours) so this fixture never
-    incidentally trips OutsideTradingHours.
-    """
+    """Build a timestamp-only DataFrame with one in-hours row per date (YYYY-MM-DD)."""
     return pl.DataFrame(
         {
             "timestamp": [
@@ -133,10 +129,7 @@ class TestOutsideTradingHours:
         assert result.status == Status.PASS
 
     def test_pass_weekend_date_not_flagged_time_of_day_only(self) -> None:
-        """A timestamp on a non-trading day (e.g. a Saturday) at a regular-hours
-        time-of-day is NOT flagged -- this rule checks time-of-day only, not
-        whether the date itself is a valid session (that's MissingSessions'
-        territory), so date validity must not affect this rule's outcome."""
+        """Only time of day is checked, so a Saturday is not flagged."""
         # 2024-01-06 is a Saturday.
         df = pl.DataFrame({"timestamp": [datetime(2024, 1, 6, 10, 0, 0)]})
         result = OutsideTradingHours().validate(_make_dataset(df), _make_context())
@@ -213,11 +206,8 @@ class TestOutsideTradingHours:
         assert violation["time_of_day"] == ts_value.time()
 
     def test_pass_documents_limit_when_gaps_outnumber_real_intervals(self) -> None:
-        """HONEST LIMITATION of mode-based inference. In 09:30, 09:31, 09:32, then
-        every second minute, the 2-minute *gap* spacing occurs more often than the
-        true 1-minute spacing — so the mode concludes the grid is 2min and reports
-        nothing. Mode inference assumes gaps are the minority; when they are not,
-        the rule under-reports rather than guessing.
+        """Known limitation: if gaps outnumber normal intervals, the gap spacing is mistaken
+        for the grid and nothing is reported.
         """
         result = GapsWithinSession().validate(
             _make_dataset(_bars([0, 1, 2, 4, 6, 8, 10, 12])), _make_context()
@@ -248,12 +238,8 @@ class TestOutsideTradingHours:
 # ---------------------------------------------------------------------------
 # MissingSessions — full test suite
 #
-# Test dates are chosen against the REAL NYSE calendar, verified via
-# MarketCalendar.valid_sessions():
-#   - 2024-01-06/07 is a weekend (Sat/Sun)
-#   - 2024-01-15 is MLK Day (holiday); 2024-01-12, 16, 17 are sessions
-#   - 2024-11-28 is Thanksgiving (holiday); 2024-11-29 is a HALF session
-#     (closes 13:00 ET)
+# Real NYSE dates: 2024-01-15 is MLK Day, 2024-11-28 is Thanksgiving, and
+# 2024-11-29 is a half session (closes 13:00 ET).
 # ---------------------------------------------------------------------------
 
 class TestMissingSessions:
@@ -288,10 +274,7 @@ class TestMissingSessions:
         assert result.status == Status.PASS
 
     def test_pass_half_session_counts_as_present(self) -> None:
-        """2024-11-29 is a half session (closes 13:00 ET). Having any rows on it
-        counts as present -- this rule judges date presence only, never coverage
-        completeness within a session (that's GapsWithinSession's job).
-        2024-11-28 (Thanksgiving) must also not be flagged."""
+        """A half session with any rows counts as present, and Thanksgiving is not expected."""
         df = _df_for_dates(["2024-11-27", "2024-11-29"])
         result = MissingSessions().validate(_make_dataset(df), _make_context())
 
@@ -319,9 +302,7 @@ class TestMissingSessions:
         assert result.status == Status.SKIP
 
     def test_skip_all_null_timestamps(self) -> None:
-        """All-null timestamps yield no usable dates, so there is no range to
-        check -> SKIP, not a crash and not a vacuous pass. NullValues owns
-        reporting the nulls themselves."""
+        """With no usable dates there is no range to check, so the rule skips."""
         df = pl.DataFrame(
             {"timestamp": [None, None]}, schema={"timestamp": pl.Datetime("us")}
         )
@@ -536,10 +517,7 @@ class TestGapsWithinSession:
         assert result.status == Status.PASS
 
     def test_skip_daily_data_self_skips(self) -> None:
-        """KEY PROPERTY: for daily data every delta spans a session boundary, so
-        no within-session interval exists to analyse. The rule skips with no
-        special-casing — correct, because 'gap within a session' is meaningless
-        when each session holds a single bar."""
+        """Daily data has no intervals within a session, so the rule skips."""
         result = GapsWithinSession().validate(
             _make_dataset(_df_for_dates(["2024-01-02", "2024-01-03", "2024-01-04"])),
             _make_context(),
@@ -558,9 +536,7 @@ class TestGapsWithinSession:
         assert result.status == Status.PASS
 
     def test_skip_irregular_data_skipped(self) -> None:
-        """THE DOMINANCE GUARD. Tick-like data has no fixed grid, so the modal
-        delta is arbitrary and nearly every interval would look like a gap. The
-        rule must decline rather than emit a flood of false positives."""
+        """Tick-like data has no fixed grid, so the rule must skip."""
         result = GapsWithinSession().validate(
             _make_dataset(_bars([0, 1, 3, 6, 10, 15, 21])), _make_context()
         )
@@ -569,9 +545,7 @@ class TestGapsWithinSession:
         assert "could not infer" in result.message.lower()
 
     def test_skip_ambiguous_tie_skipped(self) -> None:
-        """A perfect two-way tie (each spacing exactly half the intervals) is
-        ambiguous. The dominance comparison is strict precisely so this is
-        rejected rather than resolved arbitrarily by the tie-break."""
+        """A two-way tie is ambiguous and must be rejected."""
         # deltas: 1, 1, 5, 5
         result = GapsWithinSession().validate(
             _make_dataset(_bars([0, 1, 2, 7, 12])), _make_context()
@@ -641,9 +615,7 @@ class TestGapsWithinSession:
         assert v["gap_duration"] == "4min"
 
     def test_warn_missing_bars_arithmetic_is_not_off_by_one(self) -> None:
-        """REGRESSION GUARD. A 4-minute delta on a 1-minute grid hides 3 bars, not
-        4, because gap_end itself is present. Reporting 4 would look plausible and
-        be wrong."""
+        """A 4-minute interval on a 1-minute grid hides 3 bars, not 4."""
         result = GapsWithinSession().validate(
             _make_dataset(_bars([0, 4])), _make_context()
         )
@@ -820,9 +792,7 @@ class TestInferFrequency:
         assert confidence == 0.5
 
     def test_tie_break_is_deterministic(self) -> None:
-        """polars' Series.mode() may return several values in non-deterministic
-        order, which would make the rule answer differently on identical input.
-        The helper sorts explicitly, so repeated calls must agree."""
+        """Ties must resolve the same way on every call."""
         deltas = self._deltas([1, 1, 5, 5, 1])
         results = {infer_frequency(deltas, 0.5)[0] for _ in range(20)}
 
@@ -899,10 +869,7 @@ def _tz_dataset(
 
 
 def _session(start_hour: int, start_minute: int = 30, bars: int = 390) -> list[datetime]:
-    """`bars` one-minute timestamps beginning at the given time on 2024-01-02.
-
-    390 bars is a full NYSE session, so the default spans exactly 6.5 hours.
-    """
+    """`bars` one-minute timestamps on 2024-01-02. 390 is a full session."""
     base = datetime(2024, 1, 2, start_hour, start_minute)
     return [base + timedelta(minutes=i) for i in range(bars)]
 
@@ -923,9 +890,7 @@ class TestTimezoneInconsistency:
         assert result.affected_rows == 0
 
     def test_pass_declared_timezone_is_not_an_inconsistency(self) -> None:
-        """A source that declared a timezone consistently is NOT flagged: ingestion
-        converts it to ET wall-clock, so reading it was correct. Flagging it would
-        be a false positive on good data."""
+        """Aware sources are converted to ET on load, so they are not flagged."""
         result = TimezoneInconsistency().validate(
             _tz_dataset(_session(9), source_timezone="UTC"), _make_context()
         )
@@ -933,9 +898,7 @@ class TestTimezoneInconsistency:
         assert result.status == Status.PASS
 
     def test_pass_extended_hours_data(self) -> None:
-        """04:00-20:00 spans 16 hours against a 6.5-hour session, so NO shift can
-        align it. Safe without special-casing — the alignment bar simply cannot be
-        met. OutsideTradingHours owns reporting these bars."""
+        """04:00-20:00 is longer than a session, so no shift can align it."""
         result = TimezoneInconsistency().validate(
             _tz_dataset(_session(4, 0, bars=960)), _make_context()
         )
@@ -971,10 +934,7 @@ class TestTimezoneInconsistency:
         assert result.status == Status.SKIP
 
     def test_skip_daily_data_stamped_at_midnight(self) -> None:
-        """THE TRAP THIS RULE MUST NOT FALL INTO. Daily bars are commonly stamped
-        00:00, all outside the session, and a +10:00 shift would move them inside.
-        Without the distinct-times guard every daily dataset would be reported as
-        timezone-shifted at CRITICAL severity."""
+        """Daily bars stamped 00:00 must not be reported as timezone-shifted."""
         daily = [datetime(2024, 1, d, 0, 0) for d in (2, 3, 4, 5, 8, 9, 10, 11, 12, 15)]
         result = TimezoneInconsistency().validate(_tz_dataset(daily), _make_context())
 
@@ -998,9 +958,7 @@ class TestTimezoneInconsistency:
     # --- FAIL: metadata path -------------------------------------------------
 
     def test_fail_mixed_aware_and_naive_source(self) -> None:
-        """The only unambiguously CRITICAL metadata case: rows that do not share a
-        frame of reference. Previously invisible — the unparseable rows became
-        nulls and only NullValues reported them, with no hint of the cause."""
+        """Aware and naive rows share no frame of reference."""
         result = TimezoneInconsistency().validate(
             _tz_dataset(_session(9), source_timezone="mixed"), _make_context()
         )
@@ -1043,9 +1001,7 @@ class TestTimezoneInconsistency:
         assert result.details["alignment_after_shift"] >= 0.9
 
     def test_fail_half_hour_offset_detected(self) -> None:
-        """Half-hour zones exist and matter: a provider stamping India-local time
-        (+05:30) appears shifted from ET by -10:30. Whole-hour-only search would
-        miss this."""
+        """Half-hour zones exist: India appears shifted by -10:30."""
         result = TimezoneInconsistency().validate(
             _tz_dataset(_session(20, 0)), _make_context()
         )
@@ -1064,9 +1020,7 @@ class TestTimezoneInconsistency:
         assert result.affected_rows == len(timestamps)
 
     def test_fail_is_deterministic(self) -> None:
-        """Equal-scoring shifts must not resolve by iteration order. Repeated runs
-        on identical input must agree — the same class of defect as polars'
-        non-deterministic mode() tie ordering."""
+        """Equal-scoring shifts must resolve the same way on every run."""
         timestamps = _session(14)
         shifts = {
             TimezoneInconsistency()

@@ -19,9 +19,8 @@ from marketcheck.models.enums import Status
 from marketcheck.reporting.json_report import render_json
 from marketcheck.reporting.text_report import render_text
 
-# Exit codes. Validation failure and tool failure are deliberately distinct so a
-# CI pipeline can tell "the data is bad" from "the tool could not run". 2 is used
-# for tool errors because Typer/Click already exits 2 on usage errors.
+# Validation failure (1) is distinct from tool failure (2) so CI can tell bad data
+# from a broken run. Click already uses 2 for usage errors.
 _COLOR_CHOICES = ("auto", "always", "never")
 
 EXIT_OK = 0
@@ -52,8 +51,7 @@ def validate(
     ] = "auto",
 ) -> None:
     """Validate an OHLCV data file and produce a quality report."""
-    # Reject an unknown --color value rather than falling back to a default:
-    # a silently ignored flag would mislead the user.
+    # Reject unknown values rather than silently ignoring the flag.
     if color not in _COLOR_CHOICES:
         typer.echo(
             f"Error: invalid --color value: {color!r} "
@@ -73,8 +71,7 @@ def validate(
         typer.echo(f"Error: unsupported file type: {suffix}", err=True)
         raise typer.Exit(code=EXIT_TOOL_ERROR)
 
-    # A file that cannot be read or normalised at all is a TOOL error, not a
-    # validation failure: the input is malformed, rather than low quality.
+    # An unreadable file is a tool error, not a validation failure.
     try:
         if suffix == ".csv":
             df = load_csv(file)
@@ -85,9 +82,7 @@ def validate(
         typer.echo(f"Error: could not read {file}: {exc}", err=True)
         raise typer.Exit(code=EXIT_TOOL_ERROR) from exc
 
-    # Build config: file first (validation behaviour), then CLI flags on top.
-    # CLI flags take precedence so a one-off `--strict` can override a committed
-    # config file.
+    # CLI flags override the config file.
     if config is not None:
         try:
             validation_config = load_config(config)
@@ -130,13 +125,10 @@ def validate(
         output.write_text(report, encoding="utf-8")
         typer.echo(f"Report written to {output}")
     else:
-        # `color=True` stops Click stripping the codes when stdout is not a TTY,
-        # which is what makes `--color always` meaningful in a pipe.
+        # Stop Click stripping the codes when `--color always` is used in a pipe.
         typer.echo(report, color=use_color or None)
 
-    # Signal the outcome through the exit code so the tool is usable in CI.
-    # A WARN is not a failure by default -- warnings cover findings a human must judge
-    # Use `--strict` for any finding at all to break the build (treat warn as failure)
+    # Warnings need human judgement, so they only fail the run under --strict.
     if summary.overall_status == Status.FAIL:
         raise typer.Exit(code=EXIT_VALIDATION_FAILED)
     if strict and summary.overall_status == Status.WARN:

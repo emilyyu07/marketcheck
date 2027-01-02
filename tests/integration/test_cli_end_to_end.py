@@ -80,11 +80,7 @@ class TestCliOutput:
         assert output_file.read_text()
 
     def test_skipped_rules_are_reported(self, tmp_path: Path) -> None:
-        """Skips must be visible in the report rather than folded into passes.
-
-        Uses a file with no `volume` column so a rule genuinely cannot evaluate.
-        A fully clean file now produces no skips at all, since every rule is
-        implemented."""
+        """Skips must be visible, not counted as passes. Dropping `volume` forces one."""
         path = tmp_path / "novolume.csv"
         path.write_text(
             "timestamp,open,high,low,close\n"
@@ -100,11 +96,7 @@ class TestCliOutput:
 
 
 class TestCliExitCodes:
-    """The exit-code contract: 0 = clean, 1 = validation failed, 2 = tool error.
-
-    Validation failure and tool failure are distinct so a CI pipeline can tell
-    "the data is bad" from "the tool could not run".
-    """
+    """0 = clean, 1 = validation failed, 2 = tool error."""
 
     def test_clean_data_exits_zero(self, tmp_path: Path) -> None:
         result = runner.invoke(app, [str(_clean_csv(tmp_path))])
@@ -112,8 +104,7 @@ class TestCliExitCodes:
         assert result.exit_code == EXIT_OK
 
     def test_failing_data_exits_nonzero(self, tmp_path: Path) -> None:
-        """The defect this replaces: the CLI used to exit 0 on FAIL, which made
-        it silently useless in CI."""
+        """Failures must be visible to CI through the exit code."""
         path = _failing_csv(tmp_path)
         json_result = runner.invoke(app, [str(path), "--format", "json"])
         assert json.loads(json_result.stdout)["overall_status"] == "fail"
@@ -122,9 +113,7 @@ class TestCliExitCodes:
         assert result.exit_code == EXIT_VALIDATION_FAILED
 
     def test_warnings_do_not_fail_by_default(self, tmp_path: Path) -> None:
-        """Warnings cover findings a human must judge — a genuine trading halt, a
-        real 70% biotech drop — so failing the build on them by default would make
-        the tool unusable on real data."""
+        """Warnings may be real market events, so they don't fail the run."""
         path = _warning_csv(tmp_path)
         json_result = runner.invoke(app, [str(path), "--format", "json"])
         assert json.loads(json_result.stdout)["overall_status"] == "warn"
@@ -226,8 +215,7 @@ class TestCliConfigFile:
         assert gap_rule["status"] == "pass"
 
     def test_cli_strict_overrides_config_file(self, tmp_path: Path) -> None:
-        """DD12: CLI flags take precedence, so a one-off --strict can override a
-        committed config."""
+        """CLI flags take precedence over the config file."""
         data = _warning_csv(tmp_path)
         config = self._config(tmp_path, "max_rows_in_details = 10\n")
 

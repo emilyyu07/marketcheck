@@ -19,16 +19,15 @@ def run_validation(
 ) -> list[ValidationResult]:
     """Run all registered validation rules against *dataset*.
 
-    Iterates through all registered validation rules, applies each to the provided
-    dataset, and collects one result per rule. A rule that cannot run is recorded
-    as SKIP rather than omitted or reported as a pass.
+    Rules that cannot run, or are disabled by name, are recorded as SKIP. Rules outside
+    `config.enabled_categories` are omitted.
 
     Args:
         dataset: The canonical dataset to validate.
         config: Optional runtime configuration.
 
     Returns:
-        List of results from all rules that ran successfully.
+        One result per rule.
     """
     if config is None:
         config = ValidationConfig()
@@ -39,10 +38,7 @@ def run_validation(
     for rule_cls in REGISTRY:
         rule = rule_cls()
 
-        # A rule the user disabled by name is still REPORTED, as a skip. Omitting
-        # it entirely would leave a reader unable to tell "14 rules, 3 disabled"
-        # from "this tool only has 11 rules" -- the same opacity as reporting an
-        # unimplemented rule as a pass.
+        # Report disabled rules as skips so the reader can see what was not checked.
         if rule.rule_id in config.disabled_rules:
             logger.debug("Skipping disabled rule: %s", rule.rule_id)
             results.append(
@@ -57,9 +53,7 @@ def run_validation(
             )
             continue
 
-        # A category filter, by contrast, is an explicit narrowing of scope: the
-        # user asked for one category, so listing every other rule as skipped
-        # would be noise rather than transparency. Those are omitted.
+        # A category filter narrows the scope on purpose, so omit the rest entirely.
         if config.enabled_categories and rule.category not in config.enabled_categories:
             logger.debug("Skipping rule outside enabled categories: %s", rule.rule_id)
             continue
@@ -69,9 +63,7 @@ def run_validation(
             results.append(result)
         except NotImplementedError as exc:
             logger.warning("Rule not yet implemented, skipping: %s (%s)", rule.rule_id, exc)
-            # Record the rule as SKIPPED, never as passed. A PASS placeholder here
-            # would inflate total_passed and tell the user an unimplemented check
-            # had verified their data.
+            # SKIP, not PASS: nothing was checked.
             results.append(
                 ValidationResult(
                     rule_id=rule.rule_id,

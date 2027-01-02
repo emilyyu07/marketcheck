@@ -1,6 +1,6 @@
-"""
-Canonicalize raw DataFrames into CanonicalDataset instances.
-Assemble all raw DataFrames and metadata into a single canonical model for validation.
+"""Canonicalize raw DataFrames into CanonicalDataset instances.
+
+Combines the data and its metadata into a single model for validation.
 """
 
 from __future__ import annotations
@@ -17,8 +17,7 @@ from marketcheck.models.dataset import CanonicalDataset
 def to_canonical(df: pl.DataFrame, source_path: str | Path) -> CanonicalDataset:
     """Transform a raw DataFrame into a CanonicalDataset.
 
-    Applies dtype coercion, extracts metadata, and wraps in the
-    canonical model.
+    Applies dtype coercion, extracts metadata, and wraps in the canonical model.
 
     Args:
         df: Raw OHLCV DataFrame (already loaded from file).
@@ -27,8 +26,7 @@ def to_canonical(df: pl.DataFrame, source_path: str | Path) -> CanonicalDataset:
     Returns:
         A CanonicalDataset ready for validation.
     """
-    # Recorded BEFORE coercion: coercion normalises timestamps to naive ET
-    # wall-clock, after which the source representation cannot be recovered.
+    # Must run before coercion, which drops the timezone.
     source_timezone = describe_timestamp_timezone(df)
 
     df = coerce_dtypes(df)
@@ -39,14 +37,12 @@ def to_canonical(df: pl.DataFrame, source_path: str | Path) -> CanonicalDataset:
     end_time = None
     if row_count > 0 and "timestamp" in df.columns:
         ts_col = df["timestamp"]
-        # Series.min()/max() are typed as a broad scalar union; narrow to datetime
-        # so a non-temporal timestamp column cannot silently populate these fields.
+        # min()/max() are typed as a broad union; narrow to datetime.
         raw_start, raw_end = ts_col.min(), ts_col.max()
         start_time = raw_start if isinstance(raw_start, datetime) else None
         end_time = raw_end if isinstance(raw_end, datetime) else None
 
-    # Attempt to extract ticker from filename
-    # Heuristic: filename is expected to be in the format "TICKER_text.ext"
+    # Assumes filenames like "TICKER_text.ext".
     ticker = Path(source_path).stem.split("_")[0].upper()
 
     return CanonicalDataset(

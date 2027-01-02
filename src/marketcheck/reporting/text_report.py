@@ -1,6 +1,6 @@
-"""
-Plain-text report renderer.
-Takes a DatasetSummary and produces a human-readable text report in string format
+"""Plain-text report renderer.
+
+Takes a DatasetSummary and produces a human-readable text report.
 """
 
 from __future__ import annotations
@@ -16,15 +16,12 @@ _STATUS_ICON = {
     Status.SKIP: "–",
 }
 
-# Raw ANSI rather than typer/click styling helpers, so this module keeps importing
-# nothing but stdlib and models. Reporting is a presentation layer, not a CLI
-# concern: rendering must stay callable (and assertable) without a CLI framework.
+# Raw ANSI codes keep this module independent of the CLI framework.
 _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 
-# A skip is deliberately given no hue -- only dimming. Colouring it would imply a
-# verdict, and the whole point of SKIP is that no verdict was reached.
+# Skips are dimmed, not coloured, because they carry no verdict.
 _STATUS_COLOR = {
     Status.PASS: "\x1b[32m",  # green
     Status.WARN: "\x1b[33m",  # yellow
@@ -37,9 +34,8 @@ def _paint(text: str, status: Status, *, color: bool, bold: bool = False) -> str
     """Wrap *text* in the ANSI colour for *status*, or return it unchanged.
 
     Args:
-        text: Already-formatted text. Callers must apply any width padding
-            *before* painting, because ANSI codes add characters that would
-            otherwise be counted by ``str.format`` padding and break alignment.
+        text: Already-formatted text. Apply any width padding before painting,
+            since escape codes would throw off the alignment.
         status: Status whose colour to apply.
         color: When False, returns *text* untouched.
         bold: Also embolden.
@@ -60,9 +56,7 @@ def render_text(summary: DatasetSummary, *, color: bool = False) -> str:
 
     Args:
         summary: The aggregated validation summary.
-        color: Emit ANSI colour codes. Defaults to False so the rendered string
-            stays a plain, durable artifact -- callers writing to a file or
-            comparing output get no escape codes unless they ask for them.
+        color: Emit ANSI colour codes.
 
     Returns:
         A formatted multi-line string.

@@ -16,9 +16,7 @@ from marketcheck.models.result import ValidationResult
 class RuleContext:
     """Contextual information passed to each rule during validation.
 
-    Constructed once per ``run_validation()`` call and shared across every
-    rule in that run -- so ``calendar`` is built a single time per
-    validation run, not once per rule that needs it.
+    Built once per ``run_validation()`` call and shared by every rule in that run.
     """
 
     config: ValidationConfig = field(default_factory=ValidationConfig)
@@ -42,7 +40,7 @@ class ValidationRule(abc.ABC):
     """Which category this rule belongs to."""
 
     default_severity: Severity
-    """Default severity; can be overridden via config."""
+    """How bad a finding would be. Not configurable."""
 
     @abc.abstractmethod
     def validate(

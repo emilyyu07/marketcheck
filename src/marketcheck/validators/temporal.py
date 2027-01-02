@@ -17,9 +17,8 @@ Rule: Missing Trading Sessions
 Checks whether any NYSE trading session inside the dataset's own date range has
 no rows at all.
 
-Mechanics: expected sessions from context.calendar.valid_sessions(start, end)
-MINUS the set of dates actually present in `timestamp` -> anything left over is
-a session the exchange was open for but the data doesn't cover.
+Mechanics: expected sessions from the NYSE calendar, minus the dates present in
+`timestamp`. Sessions missing before the first or after the last row are not detected.
 '''
 @register
 class MissingSessions(ValidationRule):
@@ -109,21 +108,16 @@ class MissingSessions(ValidationRule):
 '''
 Rule: Gaps Within Session
 Checks whether bars are missing within a trading session (e.g. 1-minute data
-that jumps from 10:15 straight to 10:23)
+that jumps from 10:15 straight to 10:23).
 
 Key notes:
-- expected spacing is inferred from data itself (most common spacing is the
-  inferred grid size)
-- delta-based, not grid-based: detection compares consecutive bars rather than
-  diffing against a reconstructed timestamp grid from session hours
-- no calendar dependency
-- session boundaries excluded, so overnight gaps are never reported here
-  (MissingSessions owns absent days)
+- expected spacing is inferred from the data itself (the most common spacing)
+- overnight gaps are never reported here (MissingSessions owns absent days)
+- bars missing from the start or end of a session are not detected
 
 Mechanics: sort a copy -> drop duplicate timestamps -> take consecutive deltas ->
-discard deltas that span a session boundary -> infer the modal spacing -> any
-surviving delta larger than one bar is a gap, hiding `delta/frequency - 1` bars.
-
+discard deltas that span a session boundary -> infer the most common spacing -> any
+delta larger than one bar is a gap, hiding `delta/frequency - 1` bars.
 '''
 @register
 class GapsWithinSession(ValidationRule):
@@ -168,11 +162,8 @@ class GapsWithinSession(ValidationRule):
         min_missing = context.config.gap_min_missing_bars
         dominance = context.config.gap_frequency_dominance
 
-        # Work on a sorted, de-duplicated COPY. Rules run independently and cannot
-        # assume sorted input -- the same reasoning that drove DuplicateTimestamps
-        # to group-by rather than shift. Duplicates are dropped because a zero
-        # delta is not a gap and would corrupt the modal spacing;
-        # UnsortedTimestamps and DuplicateTimestamps own those defects.
+        # Sort and de-duplicate: input order isn't guaranteed, and a zero interval would skew
+        # the inferred spacing.
         ordered = (
             df.select("timestamp")
             .drop_nulls()
@@ -184,14 +175,8 @@ class GapsWithinSession(ValidationRule):
                 "Fewer than 2 distinct non-null timestamps, so no interval exists; skipped."
             )
 
-        # A session boundary is a change of calendar date. Deltas that span one
-        # are excluded from BOTH inference and detection: an overnight gap is not
-        # a within-session gap, and MissingSessions owns absent days.
-        #
-        # This is also what makes the rule frequency-agnostic without configuration:
-        # for DAILY data every delta spans a boundary, so no within-session deltas
-        # remain, inference fails, and the rule skips -- which is correct, because
-        # "gap within a session" is meaningless when each session holds one bar.
+        # Drop intervals that cross a date change; MissingSessions owns absent days. Daily data
+        # has no intervals left, so the rule skips.
         date_col = pl.col("timestamp").dt.date()
         analysed = ordered.with_columns(
             pl.int_range(0, ordered.height).alias("index"),
@@ -206,9 +191,7 @@ class GapsWithinSession(ValidationRule):
 
         frequency, confidence = infer_frequency(analysed.get_column("delta"), dominance)
         if frequency is None:
-            # Not a regular grid (tick/event data, or an ambiguous tie). Reporting
-            # gaps here would mean flagging almost every interval, so the rule
-            # declines to guess and says why.
+            # Irregular data: almost every interval would look like a gap, so skip.
             return _skip(
                 "Could not infer a consistent bar frequency "
                 f"(most common spacing accounts for {confidence:.0%} of intervals, "
@@ -216,10 +199,8 @@ class GapsWithinSession(ValidationRule):
                 {"frequency_confidence": round(confidence, 4)},
             )
 
-        # A gap exists where the observed delta exceeds one bar. missing_bars
-        # subtracts 1 because the delta spans from the last surviving bar TO the
-        # next surviving bar: a 4-minute delta on a 1-minute grid hides 3 bars,
-        # not 4.
+        # Subtract 1 because the closing bar is present: a 4-minute interval on a 1-minute grid
+        # hides 3 bars.
         freq_us = int(frequency.total_seconds() * 1_000_000)
         gaps = analysed.with_columns(
             ((pl.col("delta").dt.total_microseconds() // freq_us) - 1).alias("missing_bars")
@@ -260,9 +241,7 @@ class GapsWithinSession(ValidationRule):
         ]
 
         first = violations[0]
-        # Worded for review, not corruption: a genuine trading halt produces a
-        # legitimate gap and this rule cannot distinguish one from a truncated
-        # feed. Same ambiguity that keeps VolumeAnomaly at WARNING.
+        # Worded for review: a trading halt looks the same as missing data.
         message = (
             f"{gap_count} gap(s) within sessions, {total_missing} missing "
             f"{frequency_label} bar(s) in total "
@@ -294,6 +273,7 @@ class GapsWithinSession(ValidationRule):
 Rule: Outside Trading Hours
 Checks whether any row's timestamp falls outside NYSE regular trading hours
 ([09:30:00, 16:00:00) ET, half-open interval), by wall-clock time-of-day only.
+Whether the date itself is a trading day is not checked.
 '''
 @register
 class OutsideTradingHours(ValidationRule):
@@ -316,9 +296,7 @@ class OutsideTradingHours(ValidationRule):
                 message="No timestamp column present; skipped.",
             )
 
-        # Nothing to check with zero rows. Unlike the pairwise structural
-        # rules, this rule inspects each row independently, so even a single
-        # row is meaningfully checkable -- no "< 2 rows" guard needed here.
+        # Rows are checked independently, so a single row is enough.
         if df.height == 0:
             return ValidationResult(
                 rule_id=self.rule_id,
@@ -332,11 +310,7 @@ class OutsideTradingHours(ValidationRule):
         regular_open = context.calendar.regular_open()
         regular_close = context.calendar.regular_close()
 
-        # Vectorized pass: extract wall-clock time-of-day and keep only rows
-        # outside the half-open [regular_open, regular_close) interval. Null
-        # timestamps produce a null time_of_day, and comparisons against
-        # null evaluate to null (not True) in the filter, so they're
-        # excluded automatically (NullValues check owns reporting them).
+        # Null timestamps drop out of the comparison.
         violations_df = (
             df.select(
                 pl.int_range(0, df.height).alias("index"),
@@ -396,22 +370,18 @@ Checks whether the timestamps can be interpreted as a single, consistent
 timezone, specifically as the ET wall-clock that every other temporal rule
 assumes.
 
-Two independent detections, covering disjoint failure modes:
-1. Metadata - what the source actually declared, recorded during ingestion
-2. Heuristic - naive timestamps that do not look like ET at all
+Two independent detections:
+1. Metadata - the source mixed timezone-aware and naive values
+2. Heuristic - naive timestamps that only fit the session after a uniform shift
 
 Key notes:
 - consistent timezone declarations are not flagged
-- shifts searched in 30-minute increments
-- reported shift is the difference from ET, not the source's UTC offset
-  (e.g. India +05:30 appears as +10:30)
-- OutsideTradingHours will usually also fire when the heuristic does. Both are
-  allowed to report: this rule names the cause, the other names the symptom
-
+- shifts are searched in 30-minute increments
+- the reported shift is the difference from ET, not the source's UTC offset
+  (e.g. India +05:30 appears as -10:30)
+- OutsideTradingHours will usually also fire when the heuristic does: this rule
+  names the cause, the other names the symptom
 '''
-# --- Heuristic calibration (constants) ---------------------------------------
-# Minimum distinct times-of-day before a shift is even considered. Daily data has
-# exactly one, which is what makes the daily-data trap avoidable.
 _MIN_DISTINCT_TIMES = 10
 # A shift must place at least this fraction of bars inside the session to be
 # credible evidence of a timezone difference.
@@ -453,10 +423,7 @@ class TimezoneInconsistency(ValidationRule):
         if "timestamp" not in df.columns:
             return _result(Status.SKIP, "No timestamp column present; skipped.")
 
-        # ---- Detection 1: what the source declared -------------------------
-        # A column mixing offset-bearing and offset-free values cannot be parsed
-        # as one type, so those rows became nulls during coercion. That is a true
-        # inconsistency: the rows do not share a frame of reference.
+        # Detection 1: aware and naive values in one column share no frame of reference.
         if dataset.source_timezone == TZ_MIXED:
             return _result(
                 Status.FAIL,
@@ -472,9 +439,7 @@ class TimezoneInconsistency(ValidationRule):
                 Status.SKIP, "No usable timestamps to inspect; skipped."
             )
 
-        # ---- Detection 2: heuristic on the values themselves ---------------
-        # Guard: without several distinct times-of-day a uniform shift cannot be
-        # told apart from the data simply being daily (bars stamped 00:00).
+        # Detection 2: look for a uniform shift. Too few distinct times could just be daily bars.
         minutes_of_day = (
             timestamps.dt.hour().cast(pl.Int64) * 60 + timestamps.dt.minute().cast(pl.Int64)
         )
@@ -492,9 +457,9 @@ class TimezoneInconsistency(ValidationRule):
         total = minutes_of_day.len()
 
         def alignment(shift: int) -> float:
-            """Fraction of bars landing inside the session after shifting by
-            `shift` minutes. Wraps modulo 24h so a shift across midnight behaves
-            the same as any other."""
+            """Fraction of bars landing inside the session after shifting by `shift`
+            minutes. Wraps modulo 24h, so a shift can cross midnight.
+            """
             shifted = (minutes_of_day + shift) % (24 * 60)
             inside = ((shifted >= open_minutes) & (shifted < close_minutes)).sum()
             return int(inside) / total
@@ -571,12 +536,7 @@ def _format_offset(minutes: int) -> str:
 
 
 def _calibration(details: dict[str, object]) -> dict[str, object]:
-    """Attach the calibration constants so the inference stays auditable.
-
-    The thresholds are not configurable, but hiding them would make a CRITICAL
-    finding unverifiable -- the same reason VolumeAnomaly echoes its multiplier
-    and window.
-    """
+    """Add the fixed thresholds to *details* so findings can be audited."""
     return {
         **details,
         "min_distinct_times_of_day": _MIN_DISTINCT_TIMES,

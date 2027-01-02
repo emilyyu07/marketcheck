@@ -34,11 +34,7 @@ ALL_STRUCTURAL_RULES = [
 # ---------------------------------------------------------------------------
 
 def _make_dataset(df: pl.DataFrame) -> CanonicalDataset:
-    """Wrap a DataFrame in a CanonicalDataset with a dummy source path.
-
-    row_count is populated from len(df) so that rules using dataset.row_count
-    for affected_rows (e.g. InvalidDtypes) behave correctly in tests.
-    """
+    """Wrap a DataFrame in a CanonicalDataset with a dummy source path."""
     return CanonicalDataset(df=df, source_path="test.csv", row_count=len(df))
 
 
@@ -164,10 +160,7 @@ class TestInvalidDtypes:
         assert result.status == Status.PASS
 
     def test_pass_missing_column_not_reported(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """A missing column must be skipped, not treated as a dtype mismatch.
-
-        MissingColumns owns absent columns; InvalidDtypes must not double-report.
-        """
+        """MissingColumns owns absent columns, so they are not dtype mismatches."""
         df = sample_ohlcv_df.drop("volume")
         result = InvalidDtypes().validate(_make_dataset(df), _make_context())
 
@@ -177,10 +170,7 @@ class TestInvalidDtypes:
     # --- FAIL cases ---------------------------------------------------------
 
     def test_skip_no_expected_columns_present(self) -> None:
-        """REGRESSION GUARD. With no expected columns the mismatch set is empty,
-        which used to fall through to PASS and claim "all column dtypes match"
-        after inspecting zero columns — the same false assurance as reporting an
-        unrun rule as a pass."""
+        """Checking zero columns must not count as a pass."""
         df = pl.DataFrame({"alpha": [1, 2], "beta": [3, 4]})
         result = InvalidDtypes().validate(_make_dataset(df), _make_context())
 
@@ -248,10 +238,7 @@ class TestInvalidDtypes:
         assert mismatches["volume"]["actual"] == "Float64"
 
     def test_fail_affected_rows_equals_row_count(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """affected_rows must equal the total dataset row count.
-
-        Every row carries a wrong-typed value when a column dtype is wrong.
-        """
+        """affected_rows is the full row count: every row has the wrong type."""
         df = sample_ohlcv_df.with_columns(pl.col("volume").cast(pl.Float64))
         result = InvalidDtypes().validate(_make_dataset(df), _make_context())
 
@@ -487,12 +474,7 @@ class TestDuplicateTimestamps:
         assert result.affected_rows == 2
 
     def test_fail_non_adjacent_duplicates_detected(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """Duplicates that are NOT adjacent in row order must still be caught.
-
-        This is the key behavior locking in group_by/count over a
-        shift(1)-based adjacency check: rows 0 and 9 share a value here but
-        are far apart in row order.
-        """
+        """Duplicates far apart in row order must be caught."""
         ts = sample_ohlcv_df["timestamp"].to_list()
         ts[9] = ts[0]
         df = sample_ohlcv_df.with_columns(pl.Series("timestamp", ts))
@@ -505,9 +487,7 @@ class TestDuplicateTimestamps:
         assert reported_indices == {0, 9}
 
     def test_fail_unsorted_non_adjacent_duplicates_detected(self) -> None:
-        """Duplicates must be found even when the dataset is not sorted --
-        this rule must not depend on UnsortedTimestamps having run or passed.
-        """
+        """Duplicates must be found in unsorted data."""
         df = pl.DataFrame(
             {
                 "timestamp": [
@@ -673,8 +653,7 @@ class TestNullValues:
         assert result.status == Status.PASS
 
     def test_skip_all_required_columns_missing(self) -> None:
-        """No required columns present -> PASS via the empty-checked-columns guard,
-        not treated as 'everything is null'. MissingColumns owns this case."""
+        """With no required columns present, the rule skips."""
         df = pl.DataFrame({"ticker": ["AAPL", "AAPL"]})
         result = NullValues().validate(_make_dataset(df), _make_context())
 
@@ -719,11 +698,7 @@ class TestNullValues:
         assert result.details["null_counts"] == {"volume": 3}
 
     def test_warn_multiple_columns_same_row(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """Nulls in two columns on the SAME row -> affected_rows == 1, not 2.
-
-        This is the key behavior locking in the any_horizontal (distinct-rows)
-        design over a naive sum-of-per-column-counts approach.
-        """
+        """Nulls in two columns of the same row count as one affected row."""
         volume = sample_ohlcv_df["volume"].to_list()
         close = sample_ohlcv_df["close"].to_list()
         volume[4] = None
@@ -768,11 +743,7 @@ class TestNullValues:
         assert "open" not in result.details["null_counts"]
 
     def test_warn_null_timestamp_is_reported(self, sample_ohlcv_df: pl.DataFrame) -> None:
-        """A null in 'timestamp' itself is in scope for this rule.
-
-        UnsortedTimestamps explicitly defers reporting null timestamps to
-        NullValues; this test confirms that promise is kept.
-        """
+        """This rule owns null timestamps."""
         ts = sample_ohlcv_df["timestamp"].to_list()
         ts[3] = None
         df = sample_ohlcv_df.with_columns(pl.Series("timestamp", ts))
@@ -797,12 +768,8 @@ class TestNullValues:
         assert result.affected_rows == len(sample_ohlcv_df)
 
     def test_warn_unparseable_source_value_reported_as_null(self) -> None:
-        """Documents a known limitation: coerce_dtypes() casts numeric columns
-        with strict=False, so an unparseable source value (e.g. a non-numeric
-        string in a numeric column) is silently converted to null during
-        ingestion. NullValues cannot distinguish that from a genuinely absent
-        source value -- both look identical by the time this rule runs.
-        See PROJECT_STATUS.md for further discussion.
+        """Known limitation: values that fail to parse become null during ingestion, so they
+        look the same as missing ones.
         """
         from marketcheck.ingestion.schema import coerce_dtypes
 
